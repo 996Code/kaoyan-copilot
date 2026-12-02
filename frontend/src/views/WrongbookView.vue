@@ -258,9 +258,10 @@ onBeforeUnmount(() => {
             @click="pickKp(kp)">{{ kp }}</n-tag>
           <n-tag v-if="item.question.disputed" type="warning" size="small">答案存在版本争议</n-tag>
           <n-tag v-if="item.mastered" type="success" size="small">已消灭</n-tag>
-          <n-button class="master-action" size="small" :loading="mastering" :type="item.mastered ? 'success' : 'default'"
+          <n-button class="master-action" size="tiny" round :loading="mastering"
+            :type="item.mastered ? 'success' : 'default'" ghost
             @click="toggleMastered(item)">
-            {{ item.mastered ? '已消灭（撤销）' : '标记已消灭' }}
+            {{ item.mastered ? '已消灭 · 撤销' : '标记已消灭' }}
           </n-button>
         </div>
         <div class="wb-sub">
@@ -316,7 +317,7 @@ onBeforeUnmount(() => {
 .mastered-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); margin-left: auto; }
 .mastered-seg .n-button { min-height: 32px; font-size: 12.5px; padding: 0 10px; }
 .wb-filters .n-button { min-width: 0; }
-.master-action { min-height: 32px; font-size: 12.5px; }
+.master-action { min-height: 26px; font-size: 12px; padding: 0 10px; margin-left: auto; flex: none; }
 .error-state { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:14px 0; }
 .nav-pos { font-size: 12.5px; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nav-grid { padding: 12px 14px; margin-bottom: 12px; display: none; }
