@@ -1,8 +1,6 @@
-"""AI 能力：错题/题目流式讲解（SSE）+ 主观题按评分档次批改。"""
+"""AI 能力：错题/题目流式讲解（SSE）+ 主观题按评分档次批改（手动补批入口）。"""
 
-import hashlib
 import json
-import re
 from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,9 +11,11 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import current_user
 from app.core.db import get_session
-from app.core.llm import chat_complete, chat_stream, llm_ready
+from app.core.grading import ctx_hash, grade_answer, rubric_for
+from app.core.llm import chat_stream, llm_ready
 from app.core.settings_store import get_llm_config
 from app.models import AiCache, AnswerRecord, ExamRecord, Question
+from app.models.user import User
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 
@@ -27,39 +27,6 @@ EXPLAIN_SYSTEM = (
     "3. 最后给一条举一反三的提示。\n"
     "简洁分点，可用 markdown，数学公式用 $...$ 包裹。不要复述整道题。"
 )
-
-GRADE_SYSTEM = (
-    "你是一位严格按照考研阅卷标准打分的阅卷组长。根据给定的评分档次和维度，"
-    "对学生的作答给出客观评分。输出必须是纯 JSON（不要 markdown 代码块），结构为：\n"
-    '{"score": 数字, "max_score": 数字, "dimensions": [{"name": 维度名, "score": 数字, '
-    '"max": 数字, "comment": "一句话评语"}], "strengths": ["..."], "weaknesses": ["..."], '
-    '"suggestions": ["改进建议", "..."]}\n'
-    "评分要贴合真实阅卷的严格度，分数从紧不给安慰分。"
-)
-
-# 主观题评分档次（按模块与题号）
-RUBRICS = {
-    ("translation", None): "考研英语二翻译（15分）：通读全文约150词的段落并翻译成汉语。档次：13-15分（忠实通顺，仅个别错漏）；10-12分（基本忠实，少量误解或不通顺）；7-9分（大意基本传达，有较多错译）；4-6分（仅译出部分内容）；1-3分（零散词语拼凑）。采分点为关键句的准确翻译。",
-    ("writing", "en2_small"): "考研英语二小作文（10分）：应用文（邮件/通知/建议信等）。维度：格式与语域(2分)、要点覆盖(4分)、语言准确与多样(3分)、衔接连贯(1分)。",
-    ("writing", "en2_big"): "考研英语二大作文（15分）：图表作文。维度：图表描述准确(5分)、观点评论合理(4分)、语言准确与多样(4分)、结构与衔接(2分)。",
-    ("writing", "gz_small"): "199管综论证有效性分析（30分）：分析给定论证的缺陷。维度：缺陷识别（找出4个左右逻辑漏洞，12分）、分析说理（为何构成缺陷，12分）、结构与语言（6分）。学生未指出的缺陷不计分。",
-    ("writing", "gz_big"): "199管综论说文（35分）：根据材料写论说文。维度：立意准确（10分）、论据与论证（15分）、结构与语言（10分）。跑题或立意偏差严重应大幅扣分。",
-}
-
-
-def _rubric_for(q: Question) -> tuple[str, str] | None:
-    if q.module.code == "translation":
-        return RUBRICS[("translation", None)]
-    if q.module.code == "writing":
-        # 管综 56=论证有效性分析 57=论说文；英二 47=小作文 48=大作文
-        if q.module.subject.code == "gz199":
-            return RUBRICS[("writing", "gz_small" if q.number == 56 else "gz_big")]
-        return RUBRICS[("writing", "en2_small" if q.number == 47 else "en2_big")]
-    return None
-
-
-def _ctx_hash(question_id: int, kind: str, extra: str = "") -> str:
-    return hashlib.md5(f"{question_id}|{kind}|{extra}".encode()).hexdigest()
 
 
 def _question_context(session: Session, q: Question, student_answer) -> str:
@@ -101,7 +68,7 @@ async def explain(
         raise HTTPException(status_code=404, detail="题目不存在")
 
     ctx = _question_context(session, q, student_answer)
-    key = _ctx_hash(q.id, "explain", str(student_answer or ""))
+    key = ctx_hash(q.id, "explain", str(student_answer or ""))
 
     async def gen() -> AsyncIterator[str]:
         # 命中缓存：一次性吐出
@@ -152,19 +119,9 @@ class GradeIn(BaseModel):
     question_id: int
 
 
-def _parse_json(text: str) -> dict | None:
-    text = text.strip()
-    m = re.search(r"\{[\s\S]*\}", text)
-    if not m:
-        return None
-    try:
-        return json.loads(m.group(0))
-    except ValueError:
-        return None
-
-
 @router.post("/grade")
-async def grade(body: GradeIn, user=Depends(current_user), session: Session = Depends(get_session)):
+async def grade(body: GradeIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """手动批改一题：正常情况下交卷后自动批改已写缓存，这里直接命中返回。"""
     rec = session.get(ExamRecord, body.exam_id)
     if rec is None or rec.user_id != user.id or rec.status != "submitted":
         raise HTTPException(status_code=409, detail="考试不存在或未交卷")
@@ -172,8 +129,7 @@ async def grade(body: GradeIn, user=Depends(current_user), session: Session = De
     if q is None:
         raise HTTPException(status_code=404, detail="题目不存在")
 
-    rubric = _rubric_for(q)
-    if rubric is None:
+    if rubric_for(q) is None:
         raise HTTPException(status_code=400, detail="该题不是可批改的主观题")
 
     answer_row = session.scalar(
@@ -184,52 +140,22 @@ async def grade(body: GradeIn, user=Depends(current_user), session: Session = De
     if answer_row is None or not answer_row.answer:
         raise HTTPException(status_code=400, detail="该题未作答，无法批改")
 
-    student_text = str(answer_row.answer)
-    key = _ctx_hash(q.id, "grade", f"{body.exam_id}|{student_text}")
+    # 先查缓存（自动批改可能已写入）
+    key = ctx_hash(q.id, "grade", f"{body.exam_id}|{str(answer_row.answer)}")
     cache = session.scalar(
         select(AiCache).where(
             AiCache.question_id == q.id, AiCache.kind == "grade", AiCache.context_hash == key
         )
     )
-    if cache is not None and cache.response_json:
-        return {"result": cache.response_json, "cached": True}
+    cached = cache is not None and cache.response_json is not None
 
     cfg = get_llm_config(session)
-    if not llm_ready(cfg):
+    if not cached and not llm_ready(cfg):
         raise HTTPException(status_code=503, detail="LLM 未配置：请管理员在「系统管理 → LLM 配置」中填写并保存")
 
-    user_prompt = (
-        f"【评分标准】\n{rubric}\n\n"
-        f"【满分】{q.score or 0} 分\n\n"
-        f"【题目】\n{(q.stem or '')[:800]}\n\n"
-        f"【学生作答】\n{student_text[:4000]}"
-    )
     try:
-        text = await chat_complete(
-            [
-                {"role": "system", "content": GRADE_SYSTEM},
-                {"role": "user", "content": user_prompt},
-            ],
-            cfg,
-            temperature=0.2,
-        )
+        result = await grade_answer(session, body.exam_id, q, answer_row, cfg)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"LLM 调用失败：{e}") from e
-
-    parsed = _parse_json(text)
-    if parsed is None:
-        raise HTTPException(status_code=502, detail="LLM 返回无法解析为 JSON")
-
-    # 分数写入答题记录（主观题得分覆盖）
-    try:
-        answer_row.score = max(0.0, min(float(parsed.get("score", 0)), float(q.score or 0)))
-    except (TypeError, ValueError):
-        pass
-    session.add(
-        AiCache(
-            question_id=q.id, kind="grade", context_hash=key,
-            response_json=parsed, response_text=text,
-        )
-    )
     session.commit()
-    return {"result": parsed, "cached": False}
+    return {"result": result, "cached": cached}

@@ -1,6 +1,7 @@
 from typing import Optional
 
 from sqlalchemy import ForeignKey, Numeric, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -63,3 +64,23 @@ class PaperQuestion(Base, TimestampMixin):
     question: Mapped["Question"] = relationship()
 
     __table_args__ = (UniqueConstraint("section_id", "question_id"),)
+
+
+class PaperGenJob(Base, TimestampMixin):
+    """AI 出卷任务：后台生成整卷/专项卷，前端轮询进度。"""
+
+    __tablename__ = "paper_gen_jobs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    subject_code: Mapped[str] = mapped_column(String(16))  # gz199 / en2
+    # mode(full/partial)、difficulty(basic/standard/advanced)、modules(专项卷模块码列表)
+    params: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(16), default="queued")  # queued/generating/done/failed
+    progress: Mapped[int] = mapped_column(default=0)  # 0-100
+    stage: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)  # 展示用阶段文案
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    paper_id: Mapped[Optional[int]] = mapped_column(ForeignKey("papers.id"), nullable=True)
+    question_count: Mapped[Optional[int]] = mapped_column(nullable=True)
+
+    paper: Mapped[Optional["Paper"]] = relationship()

@@ -31,15 +31,22 @@ onMounted(async () => {
   }
 })
 
-const subjectName = (id) => {
-  const code = papers.value[id]?.subject_code
+const subjectName = (id, r) => {
+  const code = r?.subject_code || papers.value[id]?.subject_code
   return code === 'gz199' ? '管综' : code === 'en2' ? '英二' : '科目待确认'
 }
-const paperYear = (id) => papers.value[id]?.year || '年份待确认'
-const paperName = (id) => papers.value[id]?.name || '历史模考试卷'
+const paperYear = (id, r) => r?.paper_name && r.paper_source === 'ai'
+  ? 'AI' : (papers.value[id]?.year || '年份待确认')
+const paperName = (id, r) => r?.paper_name || papers.value[id]?.name || '历史模考试卷'
 const submittedAt = (record) => record.submitted_at
   ? String(record.submitted_at).replace('T', ' ').slice(0, 16)
   : '交卷时间待确认'
+// 总分：主观题已批改时客观+主观，否则仅客观
+const hasTotal = (r) => r.subjective_score != null && r.grading_status !== 'failed'
+const totalScore = (r) => (r.objective_score ?? 0) + (r.subjective_score ?? 0)
+const scoreTotal = (r) => hasTotal(r)
+  ? ((r.objective_total ?? 0) + (r.subjective_total ?? 0))
+  : r.objective_total
 </script>
 
 <template>
@@ -59,21 +66,22 @@ const submittedAt = (record) => record.submitted_at
         @click="$router.push(`/report/${r.id}`)" @keydown.enter="$router.push(`/report/${r.id}`)">
         <div class="hi-left">
           <div class="hi-heading">
-            <span class="hi-year">{{ paperYear(r.paper_id) }}</span>
-            <span class="hi-subj tag" :class="papers[r.paper_id]?.subject_code === 'gz199' ? 'b' : papers[r.paper_id]?.subject_code === 'en2' ? 'g' : ''">{{ subjectName(r.paper_id) }}</span>
+            <span class="hi-year">{{ paperYear(r.paper_id, r) }}</span>
+            <span class="hi-subj tag" :class="(r.subject_code || papers[r.paper_id]?.subject_code) === 'gz199' ? 'b' : (r.subject_code || papers[r.paper_id]?.subject_code) === 'en2' ? 'g' : ''">{{ subjectName(r.paper_id, r) }}</span>
           </div>
-          <span class="hi-name">{{ paperName(r.paper_id) }}</span>
+          <span class="hi-name">{{ paperName(r.paper_id, r) }}</span>
         </div>
         <div class="hi-score">
-          <span class="score-label muted">客观题得分</span>
+          <span class="score-label muted">{{ hasTotal(r) ? '总分（含 AI 主观）' : '客观题得分' }}</span>
           <div>
-            <b :class="r.objective_score == null ? '' : r.objective_score >= (r.objective_total || 1) * 0.5 ? 'ok' : 'bad'">{{ r.objective_score ?? '—' }}</b>
-            <span class="muted"> / {{ r.objective_total ?? '—' }}</span>
+            <b :class="r.objective_score == null ? '' : totalScore(r) >= (scoreTotal(r) || 1) * 0.5 ? 'ok' : 'bad'">{{ hasTotal(r) ? Math.round(totalScore(r) * 10) / 10 : r.objective_score ?? '—' }}</b>
+            <span class="muted"> / {{ scoreTotal(r) ?? '—' }}</span>
           </div>
         </div>
         <span class="muted hi-date">交卷 {{ submittedAt(r) }}</span>
         <div class="hi-right">
           <n-tag v-if="r.overtime" type="error" size="small">超时</n-tag>
+          <n-tag v-if="hasTotal(r)" size="small" :bordered="false" style="font-size:11px">AI 已批</n-tag>
           <span class="go">查看报告 ›</span>
         </div>
       </div>

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_session
@@ -11,11 +11,12 @@ router = APIRouter(prefix="/api/papers", tags=["papers"])
 
 @router.get("")
 def list_papers(subject: str, session: Session = Depends(get_session)):
+    # AI 生成的模拟卷走 /api/ai-paper/jobs 自己的列表，不混入真题年份选择
     rows = session.execute(
         select(Paper, func.count(func.distinct(PaperSection.id)))
         .join(Subject, Paper.subject_id == Subject.id)
         .outerjoin(PaperSection, PaperSection.paper_id == Paper.id)
-        .where(Subject.code == subject)
+        .where(Subject.code == subject, or_(Paper.source.is_(None), Paper.source != "ai"))
         .group_by(Paper.id)
         .order_by(Paper.year.desc())
     ).all()

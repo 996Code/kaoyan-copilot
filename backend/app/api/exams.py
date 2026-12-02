@@ -1,5 +1,6 @@
-"""整卷模考：开考（断点续答）、保存、交卷判分、历史。"""
+"""整卷模考：开考（断点续答）、保存、交卷判分（客观即时、主观后台 AI 批改）、历史。"""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.serialize import load_paper_payload
 from app.core.auth import current_user
+from app.core.auto_grade import auto_grade_exam, grading_is_stale, subjective_targets
 from app.core.db import get_session
 from app.models import AnswerRecord, ExamRecord, Question, Subject
 from app.models.user import User
@@ -34,6 +36,9 @@ def _record_dict(rec: ExamRecord) -> dict:
         "overtime": rec.overtime,
         "objective_score": float(rec.objective_score) if rec.objective_score is not None else None,
         "objective_total": float(rec.objective_total) if rec.objective_total is not None else None,
+        "grading_status": rec.grading_status,
+        "subjective_score": float(rec.subjective_score) if rec.subjective_score is not None else None,
+        "subjective_total": float(rec.subjective_total) if rec.subjective_total is not None else None,
         "server_now": _now(),
     }
 
@@ -128,6 +133,8 @@ def history(
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
 ):
+    from app.models import Paper
+
     q = (
         select(ExamRecord)
         .where(ExamRecord.user_id == user.id, ExamRecord.status == "submitted")
@@ -135,7 +142,23 @@ def history(
     )
     if paper_id:
         q = q.where(ExamRecord.paper_id == paper_id)
-    return [_record_dict(r) for r in session.scalars(q.limit(50)).all()]
+    recs = session.scalars(q.limit(50)).all()
+    papers = {
+        p.id: p
+        for p in session.scalars(
+            select(Paper).where(Paper.id.in_({r.paper_id for r in recs}))
+        ).all()
+    }
+    out = []
+    for r in recs:
+        d = _record_dict(r)
+        p = papers.get(r.paper_id)
+        if p is not None:
+            d["paper_name"] = p.name
+            d["paper_source"] = p.source
+            d["subject_code"] = p.subject.code if p.subject else None
+        out.append(d)
+    return out
 
 
 def _build_results(session: Session, rec: ExamRecord) -> dict:
@@ -182,7 +205,7 @@ def save_answers(
 
 
 @router.post("/{exam_id}/submit")
-def submit(exam_id: int, body: AnswersIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
+async def submit(exam_id: int, body: AnswersIn, user: User = Depends(current_user), session: Session = Depends(get_session)):
     rec = session.get(ExamRecord, exam_id)
     if rec is None or rec.user_id != user.id or rec.status != "in_progress":
         raise HTTPException(status_code=409, detail="考试不存在或已交卷")
@@ -238,7 +261,28 @@ def submit(exam_id: int, body: AnswersIn, user: User = Depends(current_user), se
     rec.submitted_at = now
     rec.objective_score = round(obj_score, 1)
     rec.objective_total = round(obj_total, 1)
+    # 有已作答的主观题：交卷即挂后台 AI 批改（报告页轮询状态）
+    has_subjective = bool(subjective_targets(session, rec))
+    if has_subjective:
+        rec.grading_status = "pending"
     session.commit()
     session.refresh(rec)
+    if has_subjective:
+        asyncio.create_task(auto_grade_exam(rec.id))
 
     return _payload(session, rec, include_answers=True, results=results)
+
+
+@router.get("/{exam_id}/grading")
+async def grading_status(exam_id: int, user: User = Depends(current_user), session: Session = Depends(get_session)):
+    """报告页轮询批改进度（轻量：只回考试批改字段）。"""
+    rec = session.get(ExamRecord, exam_id)
+    if rec is None or rec.user_id != user.id:
+        raise HTTPException(status_code=404, detail="考试不存在")
+    d = _record_dict(rec)
+    d.pop("server_now", None)
+    d["has_subjective"] = bool(subjective_targets(session, rec))
+    # 卡死自愈：pending/grading 超过阈值无更新（服务重启等）→ 重新拉起（缓存幂等）
+    if rec.grading_status in ("pending", "grading") and grading_is_stale(rec):
+        asyncio.create_task(auto_grade_exam(rec.id))
+    return d

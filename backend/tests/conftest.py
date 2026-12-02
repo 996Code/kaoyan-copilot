@@ -31,6 +31,17 @@ def _seed() -> None:
         math = Module(subject_id=sub.id, code="math", name="数学", sort=1)
         s.add(math)
         s.flush()
+        for code, name, sort in (("logic", "逻辑推理", 2), ("writing", "管综写作", 3)):
+            s.add(Module(subject_id=sub.id, code=code, name=name, sort=sort))
+        en = Subject(code="en2", name="测试英语二")
+        s.add(en)
+        s.flush()
+        for code, name, sort in (
+            ("cloze", "完形填空", 1), ("reading", "阅读理解", 2),
+            ("translation", "翻译", 3), ("writing", "英语写作", 4),
+        ):
+            s.add(Module(subject_id=en.id, code=code, name=name, sort=sort))
+        s.flush()
         paper = Paper(subject_id=sub.id, year=2099, name="测试卷", total_score=10, duration_minutes=30)
         s.add(paper)
         s.flush()

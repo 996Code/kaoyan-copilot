@@ -1,0 +1,233 @@
+<script setup>
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { NButton, NEmpty, NProgress, NSpin, NTag, useDialog, useMessage } from 'naive-ui'
+import { api } from '../api'
+
+const message = useMessage()
+const dialog = useDialog()
+
+const subjects = ref([])
+const subject = ref('gz199')
+const mode = ref('full') // full=整卷 / partial=专项
+const difficulty = ref('standard')
+const selected = ref([]) // 专项卷勾选的模块码
+const jobs = ref([])
+const loading = ref(true)
+const creating = ref(false)
+let pollTimer = null
+
+const moduleList = computed(() => {
+  const s = subjects.value.find((x) => x.code === subject.value)
+  return s ? s.modules : []
+})
+const subjectName = (c) => (c === 'gz199' ? '199 管综' : '英语二')
+const DIFF = { basic: '基础', standard: '标准', advanced: '冲刺' }
+const fmtTime = (iso) => String(iso || '').replace('T', ' ').slice(5, 16)
+
+function toggleModule(code) {
+  const i = selected.value.indexOf(code)
+  if (i >= 0) selected.value.splice(i, 1)
+  else selected.value.push(code)
+}
+
+async function load() {
+  loading.value = true
+  try {
+    const [subs, js] = await Promise.all([api('/api/subjects'), api('/api/ai-paper/jobs')])
+    subjects.value = subs
+    jobs.value = js
+    const running = js.find((j) => j.status === 'queued' || j.status === 'generating')
+    if (running) startPolling(running.id)
+  } catch (e) {
+    if (e.status !== 401) message.error(e.message)
+  } finally {
+    loading.value = false
+  }
+}
+
+function patchJob(job) {
+  const i = jobs.value.findIndex((j) => j.id === job.id)
+  if (i >= 0) jobs.value[i] = job
+}
+
+function startPolling(jobId) {
+  stopPolling()
+  pollTimer = setInterval(async () => {
+    try {
+      const job = await api(`/api/ai-paper/jobs/${jobId}`)
+      patchJob(job)
+      if (job.status === 'done' || job.status === 'failed') {
+        stopPolling()
+        if (job.status === 'done') message.success('AI 试卷生成完成，可以开考了')
+      }
+    } catch { /* 网络抖动：下个周期继续 */ }
+  }, 3000)
+}
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+}
+
+async function create() {
+  if (creating.value) return
+  if (mode.value === 'partial' && !selected.value.length) {
+    message.warning('专项卷请先选择至少一个模块')
+    return
+  }
+  creating.value = true
+  try {
+    const job = await api('/api/ai-paper/jobs', {
+      method: 'POST',
+      body: {
+        subject: subject.value, mode: mode.value, difficulty: difficulty.value,
+        modules: mode.value === 'partial' ? selected.value : [],
+      },
+    })
+    jobs.value.unshift(job)
+    startPolling(job.id)
+    message.success('生成任务已开始，可离开此页，完成后出现在列表里')
+  } catch (e) {
+    dialog.error({ title: '创建失败', content: String(e.message || e) })
+  } finally {
+    creating.value = false
+  }
+}
+
+function retry(job) {
+  if (creating.value) return
+  creating.value = true
+  api('/api/ai-paper/jobs', {
+    method: 'POST',
+    body: {
+      subject: job.subject, mode: job.params?.mode || 'full',
+      difficulty: job.params?.difficulty || 'standard',
+      modules: job.params?.modules || [],
+    },
+  }).then((nj) => {
+    jobs.value.unshift(nj)
+    startPolling(nj.id)
+  }).catch((e) => {
+    dialog.error({ title: '重试失败', content: String(e.message || e) })
+  }).finally(() => { creating.value = false })
+}
+
+onMounted(load)
+onBeforeUnmount(stopPolling)
+</script>
+
+<template>
+  <div>
+    <h2 class="page-h2" style="margin:2px 0 4px">AI 模拟卷</h2>
+    <p class="muted aip-sub" style="margin:0 0 14px">LLM 按真题结构命制新卷，客观题经二次解答校验；交卷自动批改主观题</p>
+
+    <!-- 出卷设置 -->
+    <div class="gen-form panel">
+      <div class="field-row">
+        <span class="field-label muted">科目</span>
+        <div class="seg">
+          <n-button v-for="c in ['gz199', 'en2']" :key="c" size="small" :aria-pressed="subject === c"
+            :type="subject === c ? 'primary' : 'default'" @click="subject = c">{{ subjectName(c) }}</n-button>
+        </div>
+      </div>
+      <div class="field-row">
+        <span class="field-label muted">卷型</span>
+        <div class="seg">
+          <n-button size="small" :aria-pressed="mode === 'full'" :type="mode === 'full' ? 'primary' : 'default'"
+            @click="mode = 'full'">整卷模考</n-button>
+          <n-button size="small" :aria-pressed="mode === 'partial'" :type="mode === 'partial' ? 'primary' : 'default'"
+            @click="mode = 'partial'">专项小卷</n-button>
+        </div>
+      </div>
+      <div v-if="mode === 'partial'" class="field-row">
+        <span class="field-label muted">模块</span>
+        <div class="mod-chips" role="group" aria-label="专项模块">
+          <n-button v-for="m in moduleList" :key="m.code" size="small" :disabled="creating"
+            :aria-pressed="selected.includes(m.code)"
+            :type="selected.includes(m.code) ? 'primary' : 'default'" @click="toggleModule(m.code)">
+            {{ m.name }}
+          </n-button>
+        </div>
+      </div>
+      <div class="field-row">
+        <span class="field-label muted">难度</span>
+        <div class="seg">
+          <n-button v-for="(label, key) in DIFF" :key="key" size="small" :aria-pressed="difficulty === key"
+            :type="difficulty === key ? 'primary' : 'default'" @click="difficulty = key">{{ label }}</n-button>
+        </div>
+      </div>
+      <n-button type="primary" :loading="creating" class="gen-btn" @click="create">生成试卷</n-button>
+      <p class="muted aip-hint">
+        整卷按真题题量（管综 57 题 / 英二 48 题）；专项小卷约 5-10 分钟、整卷约 15-25 分钟，
+        客观题逐题独立校验答案，可离开此页稍后回来
+      </p>
+    </div>
+
+    <div v-if="loading" style="display:flex;justify-content:center;padding:60px 0"><n-spin size="large" /></div>
+    <n-empty v-else-if="!jobs.length" description="还没有生成记录，设置参数生成第一份 AI 模拟卷" style="margin:48px 0" />
+
+    <!-- 任务/试卷列表 -->
+    <div v-else class="job-list">
+      <div v-for="job in jobs" :key="job.id" class="job-card panel">
+        <template v-if="job.status === 'done'">
+          <div class="jc-main">
+            <div class="jc-name">
+              {{ job.paper?.name || 'AI 模拟卷' }}
+              <n-tag size="tiny" type="info" :bordered="false">{{ DIFF[job.params?.difficulty] || '标准' }}</n-tag>
+            </div>
+            <div class="jc-meta muted">
+              {{ job.question_count }} 题 · {{ job.paper?.total_score ?? '—' }} 分 · {{ job.paper?.duration_minutes ?? '—' }} 分钟
+            </div>
+            <div class="muted jc-date">生成于 {{ fmtTime(job.created_at) }}</div>
+          </div>
+          <n-button type="primary" @click="$router.push(`/exam/${job.paper_id}`)">开始模考</n-button>
+        </template>
+
+        <template v-else-if="job.status === 'failed'">
+          <div class="jc-main">
+            <div class="jc-name">生成失败</div>
+            <div class="jc-err">{{ job.error || '未知错误' }}</div>
+          </div>
+          <n-button :loading="creating" @click="retry(job)">重试</n-button>
+        </template>
+
+        <template v-else>
+          <div class="jc-main">
+            <div class="jc-name jc-running">生成中 · {{ job.stage || '排队中…' }}</div>
+            <n-progress type="line" :percentage="job.progress || 0" :height="8"
+              :show-indicator="false" processing />
+            <div class="muted jc-date">完成后出现在此列表 · 可离开此页</div>
+          </div>
+        </template>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.page-h2 { font-size: 20px; }
+.gen-form { border-radius: var(--r-card); padding: 16px 18px; margin-bottom: 14px; }
+.field-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 12px; }
+.field-label { font-size: 13px; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; border-radius: 8px; background: var(--line-soft); }
+.seg .n-button { min-width: 0; min-height: 40px; }
+.mod-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mod-chips .n-button { min-height: 40px; }
+.gen-btn { width: 100%; min-height: 44px; margin-top: 2px; }
+.aip-hint { font-size: 12px; margin: 10px 0 0; line-height: 1.6; }
+.aip-sub { font-size: 13px; }
+.job-list { display: flex; flex-direction: column; gap: 10px; }
+.job-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; border-radius: 8px; }
+.jc-main { min-width: 0; }
+.jc-name { font-weight: 700; font-size: 15px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+.jc-meta { font-size: 13px; margin-top: 4px; }
+.jc-date { font-size: 12px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.jc-err { font-size: 13px; color: var(--bad); margin-top: 4px; overflow-wrap: anywhere; }
+.jc-running { color: var(--blue); font-size: 14px; }
+.job-card .n-button { min-height: 44px; }
+@media (max-width: 768px) {
+  .aip-sub, .field-label, .aip-hint { display: none; }
+  .field-row { grid-template-columns: minmax(0, 1fr); margin-bottom: 10px; }
+  .gen-form { padding: 12px 14px; }
+  .job-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .job-card .n-button { width: 100%; }
+}
+</style>

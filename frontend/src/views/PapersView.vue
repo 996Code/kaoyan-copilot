@@ -5,6 +5,7 @@ import { NButton, NEmpty, NSelect, NSpin } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
 import HistoryView from './HistoryView.vue'
+import AiPaperGen from './AiPaperGen.vue'
 
 // embedded=true 时作为「练习」页的真题模考页签嵌入：不渲染页面壳与自身页签，固定显示模考内容
 const props = defineProps({
@@ -19,11 +20,11 @@ const allPapers = ref({ gz199: [], en2: [] })
 // 无参数进入时恢复上次科目；有参数（首页跳转）优先
 const subject = ref(props.subject || recall('papers_subject', '') || '')
 const year = ref(null)
-// 页内页签：模考（选卷开考）/ 模考记录（历史成绩），支持 /papers?tab=record 深链
-const pageTab = ref(props.embedded ? 'mock' : (route.query.tab === 'record' ? 'record' : 'mock'))
+// 页内页签：模考（选卷开考）/ AI 模拟卷 / 模考记录（历史成绩），支持 ?tab=ai|record 深链
+const pageTab = ref(props.embedded ? 'mock' : (['record', 'ai'].includes(route.query.tab) ? route.query.tab : 'mock'))
 // 独立页内 query 变化时同步页签（如记录页空态「去模考」）
 watch(() => route.query.tab, (t) => {
-  if (!props.embedded) pageTab.value = t === 'record' ? 'record' : 'mock'
+  if (!props.embedded) pageTab.value = ['record', 'ai'].includes(t) ? t : 'mock'
 })
 
 const subjectName = (c) => (c === 'gz199' ? '199 管综' : '英语二')
@@ -73,14 +74,17 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
 
 <template>
   <div :class="embedded ? '' : 'page'">
-    <!-- 页签：真题模考 / 模考记录（嵌入模式下由父级「练习」页接管） -->
+    <!-- 页签：真题模考 / AI 模拟卷 / 模考记录（嵌入模式下由父级「练习」页接管） -->
     <div v-if="!embedded" class="page-seg" role="group" aria-label="真题模考板块">
       <n-button size="small" :aria-pressed="pageTab === 'mock'" :type="pageTab === 'mock' ? 'primary' : 'default'" @click="pageTab = 'mock'">真题模考</n-button>
+      <n-button size="small" :aria-pressed="pageTab === 'ai'" :type="pageTab === 'ai' ? 'primary' : 'default'" @click="pageTab = 'ai'">AI 模拟卷</n-button>
       <n-button size="small" :aria-pressed="pageTab === 'record'" :type="pageTab === 'record' ? 'primary' : 'default'" @click="pageTab = 'record'">模考记录</n-button>
     </div>
 
     <!-- 模考记录：整块复用记录页 -->
     <HistoryView v-if="pageTab === 'record'" embedded />
+    <!-- AI 模拟卷：出卷 + 任务列表 -->
+    <AiPaperGen v-else-if="pageTab === 'ai'" />
 
     <template v-else>
       <!-- 科目选择 + 年份下拉 -->
@@ -122,7 +126,7 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
 </template>
 
 <style scoped>
-.page-seg { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
+.page-seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
 .page-seg .n-button { min-height:44px; }
 .subj-bar { display:grid; grid-template-columns:minmax(0,1fr) minmax(140px,180px); align-items:end; gap:14px; margin:14px 0 12px; }
 .subject-segment { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); max-width:360px; gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); }

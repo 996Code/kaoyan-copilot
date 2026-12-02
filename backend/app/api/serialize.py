@@ -67,6 +67,7 @@ def paper_dict(
         "subject_code": paper.subject.code if paper.subject else None,
         "year": paper.year,
         "name": paper.name,
+        "source": paper.source,
         "total_score": _f(paper.total_score),
         "duration_minutes": paper.duration_minutes,
         "sections": [

@@ -12,14 +12,16 @@ import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
 import PapersView from './PapersView.vue'
 import HistoryView from './HistoryView.vue'
+import AiPaperGen from './AiPaperGen.vue'
 
 const message = useMessage()
 const route = useRoute()
 
-/* 「练习」归纳做题三入口：专项抽题 / 真题整卷 / 模考记录 */
+/* 「练习」归纳做题四入口：专项抽题 / 真题整卷 / AI 出卷 / 模考记录 */
 const TABS = [
   { key: 'special', label: '专项练习' },
   { key: 'papers', label: '真题模考' },
+  { key: 'ai', label: 'AI 模拟卷' },
   { key: 'record', label: '模考记录' },
 ]
 const pageTab = ref(['papers', 'record'].includes(route.query.tab) ? route.query.tab : 'special')
@@ -228,8 +230,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         :type="pageTab === t.key ? 'primary' : 'default'" @click="pageTab = t.key">{{ t.label }}</n-button>
     </div>
 
-    <!-- 真题模考 / 模考记录：整块复用对应页面 -->
+    <!-- 真题模考 / AI 模拟卷 / 模考记录：整块复用对应页面 -->
     <PapersView v-if="pageTab === 'papers'" embedded />
+    <AiPaperGen v-else-if="pageTab === 'ai'" />
     <HistoryView v-else-if="pageTab === 'record'" embedded />
 
     <template v-else>
@@ -314,8 +317,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </template>
 
 <style scoped>
-.page-seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
-.page-seg .n-button { min-height:44px; }
+.page-seg { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
+.page-seg .n-button { min-height:44px; padding:0 4px; font-size:13px; }
 .filters { display:grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, .8fr) auto; gap:10px; align-items:end; }
 .filter-field { display:grid; gap:6px; min-width:0; font-size:12px; color:var(--t2); }
 .filter-field :deep(.n-base-selection) { min-height:44px; }

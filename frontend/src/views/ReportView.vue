@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NCard, NEmpty, NSpin, NTag, useDialog } from 'naive-ui'
 import { api } from '../api'
@@ -56,6 +56,51 @@ async function doGrade(q) {
   }
 }
 
+/* ---------- 主观题自动批改：轮询 + 完成后刷新 ---------- */
+const grading = computed(() => exam.value?.grading_status || 'none')
+const gradingDone = computed(() => ['done', 'partial'].includes(grading.value))
+let gradeTimer = null
+
+function startGradePoll() {
+  if (gradeTimer) return
+  gradeTimer = setInterval(async () => {
+    try {
+      const d = await api(`/api/exams/${Number(props.examId)}/grading`)
+      if (d.grading_status === 'pending' || d.grading_status === 'grading') {
+        exam.value.grading_status = d.grading_status // 轻量更新状态
+        return
+      }
+      stopGradePoll()
+      await reload()
+    } catch { /* 网络抖动：下个周期继续 */ }
+  }, 4000)
+}
+function stopGradePoll() {
+  if (gradeTimer) { clearInterval(gradeTimer); gradeTimer = null }
+}
+
+async function reload() {
+  try {
+    const data = await api(`/api/exams/${Number(props.examId)}`)
+    exam.value = data.exam
+    results.value = data.results || {}
+    answers.value = data.answers || {}
+    maybeAutoGrade()
+  } catch { /* 刷新失败保留现状 */ }
+}
+
+// 自动批改已完成：当前题为主观题且没拉过结果 → 静默拉缓存（秒回）
+function maybeAutoGrade() {
+  if (!gradingDone.value || !currentItem.value) return
+  const q = currentItem.value.q
+  if (q.qtype !== 'single_choice' && !gradeResults[q.id]) doGrade(q)
+}
+
+const totalScore = computed(() => {
+  if (!exam.value || !gradingDone.value || exam.value.subjective_score == null) return null
+  return Math.round(((exam.value.objective_score || 0) + (exam.value.subjective_score || 0)) * 10) / 10
+})
+
 onMounted(async () => {
   try {
     const data = await api(`/api/exams/${Number(props.examId)}`)
@@ -67,6 +112,8 @@ onMounted(async () => {
     paper.value = data.paper
     results.value = data.results || {}
     answers.value = data.answers || {}
+    if (['pending', 'grading'].includes(data.exam.grading_status)) startGradePoll()
+    else maybeAutoGrade()
   } catch (e) {
     if (e.status === 401) return
     dialog.error({ title: '加载失败', content: String(e.message || e) })
@@ -74,6 +121,8 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+onBeforeUnmount(stopGradePoll)
 
 const items = computed(() => {
   if (!paper.value) return []
@@ -135,6 +184,9 @@ const counts = computed(() => {
   }).length
   return { wrong, unanswered }
 })
+
+// 切到主观题时自动拉批改结果（须在 filtered/currentItem 等全部声明之后注册，避免 TDZ）
+watch(() => currentItem.value?.q?.id, maybeAutoGrade)
 </script>
 
 <template>
@@ -145,7 +197,7 @@ const counts = computed(() => {
         <div class="report-title-row">
           <h2>
             <span class="rp-full">{{ paper.name }}</span>
-            <span class="rp-short">{{ paper.year }} {{ paper.subject_code === 'gz199' ? '管综' : paper.subject_code === 'en2' ? '英二' : '模考' }}成绩</span>
+            <span class="rp-short">{{ paper.source === 'ai' ? 'AI 模拟卷成绩' : `${paper.year} ${paper.subject_code === 'gz199' ? '管综' : paper.subject_code === 'en2' ? '英二' : '模考'}成绩` }}</span>
           </h2>
           <div class="report-meta">
             <span class="rp-time muted">用时 {{ duration }}</span>
@@ -160,8 +212,22 @@ const counts = computed(() => {
 
       <div class="score-cards">
         <n-card class="score-card main" :bordered="false">
-          <div class="sc-label">客观题得分</div>
-          <div class="sc-value">{{ exam.objective_score }}<small> / {{ exam.objective_total }}</small></div>
+          <div class="sc-label">{{ totalScore != null ? '总分（客观 + AI 主观）' : '客观题得分' }}</div>
+          <div class="sc-value">
+            {{ totalScore != null ? totalScore : exam.objective_score ?? '—' }}
+            <small> / {{ totalScore != null ? paper.total_score : exam.objective_total }}</small>
+          </div>
+        </n-card>
+        <n-card class="score-card" :bordered="false">
+          <div class="sc-label">主观题 AI 评分</div>
+          <div v-if="['pending', 'grading'].includes(grading)" class="sc-value sc-grading">
+            <n-spin size="small" /><small>批改中…</small>
+          </div>
+          <div v-else-if="gradingDone && exam.subjective_score != null" class="sc-value">
+            {{ exam.subjective_score }}<small> / {{ exam.subjective_total }}</small>
+          </div>
+          <div v-else-if="grading === 'failed'" class="sc-value sc-failed">批改失败</div>
+          <div v-else class="sc-value sc-subjective muted2">未批改</div>
         </n-card>
         <n-card class="score-card" :bordered="false">
           <div class="sc-label">卷面满分</div>
@@ -170,10 +236,6 @@ const counts = computed(() => {
         <n-card class="score-card" :bordered="false">
           <div class="sc-label">错题 / 未答</div>
           <div class="sc-value">{{ counts.wrong }} <small>/ {{ counts.unanswered }}</small></div>
-        </n-card>
-        <n-card class="score-card" :bordered="false">
-          <div class="sc-label">主观题</div>
-          <div class="sc-value sc-subjective">{{ items.filter(it => it.q.qtype !== 'single_choice').length }}<small> 题可批改</small></div>
         </n-card>
       </div>
 
@@ -276,11 +338,14 @@ const counts = computed(() => {
           :key="`explain-${exam.id}-${currentItem.q.id}`"
           :endpoint="`/api/ai/explain/${currentItem.q.id}?student_answer=${encodeURIComponent(results[String(currentItem.q.id)]?.your_answer || '')}`" />
 
-        <!-- 主观题：AI 批改 -->
+        <!-- 主观题：AI 批改（交卷后自动跑，此处展示/兜底手动） -->
         <div v-if="currentItem.q.qtype !== 'single_choice'" class="ai-grade">
-          <n-button size="small" type="warning" ghost
+          <div v-if="['pending', 'grading'].includes(grading) && !gradeResults[currentItem.q.id]?.data" class="grade-pending">
+            <n-spin size="small" /> AI 自动批改中，完成后此处显示评分…
+          </div>
+          <n-button v-else-if="!gradeResults[currentItem.q.id]?.data" size="small" type="warning" ghost
             :loading="gradeResults[currentItem.q.id]?.loading" @click="doGrade(currentItem.q)">
-            AI 批改本题
+            {{ grading === 'none' ? 'AI 批改本题' : '重新批改本题' }}
           </n-button>
           <template v-if="gradeResults[currentItem.q.id]?.data">
             <div class="grade-card">
@@ -349,6 +414,10 @@ const counts = computed(() => {
 .toggle { cursor: pointer; user-select: none; min-height: 44px; display: flex; align-items: center; }
 .page :deep(.n-button) { min-height: 44px; font-size: 14px; }
 .ai-grade { margin-top: 10px; }
+.grade-pending { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--t2); min-height: 34px; }
+.sc-grading { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; color: var(--t2); }
+.sc-failed { color: var(--bad); font-size: 20px; }
+.muted2 { color: var(--t3); font-size: 18px; }
 .grade-card { margin-top: 8px; border: 1px solid var(--line); background: var(--warn-bg); border-radius: 8px; padding: 12px 14px; }
 .grade-score { font-size: 15px; margin-bottom: 8px; }
 .grade-score b { font-size: 22px; color: var(--warn-ink); }

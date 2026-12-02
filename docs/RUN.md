@@ -128,14 +128,16 @@ cd backend
 - 管综 37 题答案标 raw.answer_disputed（一题多卷年份无独立源），报告/练习页有「答案存在版本争议」提示
 - 2012/2025 英二大作文图表源仓库缺失
 - **LLM 配置存在数据库**（系统管理 → LLM 配置，改动即生效）；.env 不再有 LLM 项。历史迁移：scripts/migrate_admin.py 曾把 .env 的配置搬入库
-- AI 批改只覆盖主观题：英二翻译/大小作文、管综论证有效性分析/论说文，按官方评分档次 prompt，分数从紧
+- **AI 出卷**（真题模考 → AI 模拟卷）：LLM 按真题结构命制新卷（整卷/专项/三档难度），后台任务生成（paper_gen_jobs 表，前端轮询进度，约 2-5 分钟）；客观题生成后逐题「独立解答校验」防答案错误，不一致先重生成、复验仍不一致则丢弃；AI 卷 source='ai'，不混入真题列表
+- **交卷自动批改**：主观题（英二翻译/大小作文、管综论效/论说）交卷即后台 LLM 判分，报告页轮询状态，批完显示主观得分与总分（客观+主观）；批改结果入 ai_cache，手动「AI 批改」直接命中缓存不重复调用；批改中断（服务重启）轮询端点会自动重拉（缓存幂等）
 - 服务器重启后需重新登录（token 存内存，安全优先）
 
 ## 迁移脚本
 
 ```bash
-.venv/bin/python -I scripts/migrate_users.py   # 用户模块迁移（表加 user_id、存量归属 admin）
-.venv/bin/python -I scripts/migrate_admin.py   # 系统管理迁移（is_admin、system_settings、LLM 配置入库）
+.venv/bin/python -I scripts/migrate_users.py       # 用户模块迁移（表加 user_id、存量归属 admin）
+.venv/bin/python -I scripts/migrate_admin.py       # 系统管理迁移（is_admin、system_settings、LLM 配置入库）
+.venv/bin/python -I scripts/migrate_paper_gen.py   # AI 出卷/自动批改迁移（paper_gen_jobs 表 + exam_records 批改列）
 ```
 
 ## 自动化测试
@@ -143,7 +145,8 @@ cd backend
 ```bash
 cd backend && .venv/bin/python -m pytest tests -q
 # 使用独立的 kaoyan_test 库（自动重建），不碰生产数据
-# 覆盖：注册/登录/鉴权、模考全流程（答案不泄露/判分/报告）、双用户数据隔离（错题/复习卡/词汇/看板）
+# 覆盖：注册/登录/鉴权、模考全流程（答案不泄露/判分/报告）、双用户数据隔离（错题/复习卡/词汇/看板）、
+#       AI 出卷→作答→交卷→自动批改全链路（mock LLM，含校验不一致丢弃路径）
 ```
 
 ## 手机端

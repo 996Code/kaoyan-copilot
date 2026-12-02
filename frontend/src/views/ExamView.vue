@@ -210,7 +210,7 @@ onBeforeUnmount(() => {
       <div class="exam-topbar">
         <button class="exit-btn" @click="exitExam" title="保存并退出" aria-label="保存并退出">‹</button>
         <div class="et-left">
-          <b><span class="pn-full">{{ paper.name }}</span><span class="pn-short">{{ paper.year }} {{ paper.subject_code === 'gz199' ? '管综' : '英二' }}真题</span></b>
+          <b><span class="pn-full">{{ paper.name }}</span><span class="pn-short">{{ paper.source === 'ai' ? 'AI 模拟卷' : `${paper.year} ${paper.subject_code === 'gz199' ? '管综' : '英二'}真题` }}</span></b>
           <span class="muted et-section">{{ sectionName }}</span>
         </div>
         <div class="et-right">

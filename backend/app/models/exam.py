@@ -28,6 +28,10 @@ class ExamRecord(Base, TimestampMixin):
     overtime: Mapped[bool] = mapped_column(default=False)
     objective_score: Mapped[Optional[float]] = mapped_column(Numeric(6, 1), nullable=True)
     objective_total: Mapped[Optional[float]] = mapped_column(Numeric(6, 1), nullable=True)
+    # 主观题自动批改：交卷后后台 LLM 判分（none=无主观题或未批改/pending/grading/done/partial/failed）
+    grading_status: Mapped[str] = mapped_column(String(16), default="none")
+    subjective_score: Mapped[Optional[float]] = mapped_column(Numeric(6, 1), nullable=True)
+    subjective_total: Mapped[Optional[float]] = mapped_column(Numeric(6, 1), nullable=True)
 
     paper: Mapped[Paper] = relationship()
     answers: Mapped[list["AnswerRecord"]] = relationship(back_populates="exam")
