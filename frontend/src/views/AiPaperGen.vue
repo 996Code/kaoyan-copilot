@@ -137,17 +137,17 @@ onBeforeUnmount(stopPolling)
     <h2 class="page-h2" style="margin:2px 0 4px">AI 模拟卷</h2>
     <p class="muted aip-sub" style="margin:0 0 14px">LLM 按真题结构命制新卷，客观题经二次解答校验；交卷自动批改主观题</p>
 
-    <!-- 出卷设置 -->
+    <!-- 出卷设置：移动端 2×2 紧凑网格，桌面行式 -->
     <div class="gen-form panel">
-      <div class="field-row">
-        <span class="field-label muted">科目</span>
+      <div class="fgroup">
+        <span class="fg-label muted">科目</span>
         <div class="seg">
           <n-button v-for="c in ['gz199', 'en2']" :key="c" size="small" :aria-pressed="subject === c"
             :type="subject === c ? 'primary' : 'default'" @click="subject = c">{{ subjectName(c) }}</n-button>
         </div>
       </div>
-      <div class="field-row">
-        <span class="field-label muted">卷型</span>
+      <div class="fgroup">
+        <span class="fg-label muted">卷型</span>
         <div class="seg">
           <n-button size="small" :aria-pressed="mode === 'full'" :type="mode === 'full' ? 'primary' : 'default'"
             @click="mode = 'full'">整卷模考</n-button>
@@ -155,8 +155,8 @@ onBeforeUnmount(stopPolling)
             @click="mode = 'partial'">专项小卷</n-button>
         </div>
       </div>
-      <div v-if="mode === 'partial'" class="field-row">
-        <span class="field-label muted">模块</span>
+      <div v-if="mode === 'partial'" class="fgroup fg-wide">
+        <span class="fg-label muted">模块（可多选）</span>
         <div class="mod-chips" role="group" aria-label="专项模块">
           <n-button v-for="m in moduleList" :key="m.code" size="small" :disabled="creating"
             :aria-pressed="selected.includes(m.code)"
@@ -165,15 +165,15 @@ onBeforeUnmount(stopPolling)
           </n-button>
         </div>
       </div>
-      <div class="field-row">
-        <span class="field-label muted">难度</span>
+      <div class="fgroup">
+        <span class="fg-label muted">难度</span>
         <div class="seg">
           <n-button v-for="(label, key) in DIFF" :key="key" size="small" :aria-pressed="difficulty === key"
             :type="difficulty === key ? 'primary' : 'default'" @click="difficulty = key">{{ label }}</n-button>
         </div>
       </div>
-      <div class="field-row">
-        <span class="field-label muted">定向</span>
+      <div class="fgroup">
+        <span class="fg-label muted">定向</span>
         <div class="seg">
           <n-button size="small" :aria-pressed="!focusWeak" :type="!focusWeak ? 'primary' : 'default'"
             @click="focusWeak = false">均衡出题</n-button>
@@ -240,14 +240,14 @@ onBeforeUnmount(stopPolling)
 <style scoped>
 .page-h2 { font-size: 20px; }
 .gen-form { border-radius: var(--r-card); padding: 14px 16px; margin-bottom: 14px; display: grid; gap: 10px; }
-.field-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; }
-.field-label { font-size: 13px; }
+/* 桌面：行式 label+seg */
+.fgroup { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; }
+.fg-label { font-size: 13px; }
 .weak-kps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 64px; margin-top: -2px; }
 .weak-kps-label { font-size: 12px; }
 .weak-chip { font-size: 12px; padding: 2px 10px; border-radius: 99px; background: var(--warn-bg); color: var(--warn-ink); white-space: nowrap; }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); max-width: 360px; }
 .seg .n-button { min-width: 0; min-height: 36px; font-size: 13px; }
-.seg-wrap { max-width: 360px; }
 .mod-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .mod-chips .n-button { min-height: 36px; font-size: 13px; }
 .gen-btn { width: 100%; min-height: 44px; }
@@ -262,12 +262,18 @@ onBeforeUnmount(stopPolling)
 .jc-err { font-size: 13px; color: var(--bad); margin-top: 4px; overflow-wrap: anywhere; }
 .jc-running { color: var(--blue); font-size: 14px; }
 .job-card .n-button { min-height: 44px; }
+/* 移动端：2×2 紧凑网格，按钮缩到 32px */
 @media (max-width: 768px) {
-  .aip-sub, .field-label, .aip-hint { display: none; }
-  .gen-form { padding: 12px 14px; gap: 8px; }
-  .field-row { grid-template-columns: minmax(0, 1fr); }
+  .aip-sub, .aip-hint { display: none; }
+  .gen-form { padding: 12px 14px; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fgroup { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .fg-wide { grid-column: 1 / -1; }
+  .fg-label { font-size: 12px; }
   .seg { max-width: none; }
-  .weak-kps { padding-left: 0; }
+  .seg .n-button { min-height: 32px; font-size: 12.5px; padding: 0 4px; }
+  .mod-chips .n-button { min-height: 32px; font-size: 12.5px; }
+  .weak-kps { grid-column: 1 / -1; padding-left: 0; }
+  .gen-btn { grid-column: 1 / -1; min-height: 40px; }
   .job-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .job-card .n-button { width: 100%; }
 }
