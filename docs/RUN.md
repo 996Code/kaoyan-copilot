@@ -129,17 +129,21 @@ cd backend
 - 2012/2025 英二大作文图表源仓库缺失
 - **LLM 配置存在数据库**（系统管理 → LLM 配置，改动即生效）；.env 不再有 LLM 项。历史迁移：scripts/migrate_admin.py 曾把 .env 的配置搬入库
 - **AI 出卷**（真题模考 → AI 模拟卷）：LLM 按真题结构命制新卷（整卷/专项/三档难度），后台任务生成（paper_gen_jobs 表，前端轮询进度，专项卷约 5-10 分钟、整卷约 20-30 分钟）；客观题生成后逐题「独立解答校验」防答案错误，不一致先重生成、复验仍不一致则丢弃；AI 卷 source='ai'，不混入真题列表与专项练习池
-- **考点体系**：knowledge_points 表按考研大纲原文细目填充（scripts/seed_knowledge_points.py 幂等，管综数学 39/逻辑 18/写作 10 + 英二阅读 17/完形 5/翻译 5/写作 5）；AI 出卷按考点菜单命题并逐题标注考点（报告页题卡显示），「优先补薄弱」开关按用户错题考点分布定向命制；真题暂未标注考点（可后续批量补）
+- **考点体系**：knowledge_points 表按考研大纲原文细目填充（app/core/bootstrap.py 启动自动灌，管综数学 39/逻辑 18/写作 10 + 英二阅读 17/完形 5/翻译 5/写作 5）；AI 出卷按考点菜单命题并逐题标注考点（报告页题卡显示），「优先补薄弱」开关按用户错题考点分布定向命制；错题本页有「考点掌握」正确率面板；真题暂未标注考点（可后续批量补）
 - **交卷自动批改**：主观题（英二翻译/大小作文、管综论效/论说）交卷即后台 LLM 判分，报告页轮询状态，批完显示主观得分与总分（客观+主观）；批改结果入 ai_cache，手动「AI 批改」直接命中缓存不重复调用；批改中断（服务重启）轮询端点会自动重拉（缓存幂等）
 - 服务器重启后需重新登录（token 存内存，安全优先）
 
 ## 迁移脚本
 
+> **新表/新列/考点种子已随应用启动自动执行**（app/core/bootstrap.py，幂等）——
+> 日常部署只需 `git pull && ./update.sh`，无需手动迁移或灌数据。
+> 考点数据本体在代码里（bootstrap.py 内置大纲考点），启动时自动写入数据库。
+
+以下历史迁移脚本仅在极老版本升级时才可能用到：
+
 ```bash
 .venv/bin/python -I scripts/migrate_users.py       # 用户模块迁移（表加 user_id、存量归属 admin）
 .venv/bin/python -I scripts/migrate_admin.py       # 系统管理迁移（is_admin、system_settings、LLM 配置入库）
-.venv/bin/python -I scripts/migrate_paper_gen.py   # AI 出卷/自动批改迁移（paper_gen_jobs 表 + exam_records 批改列）
-.venv/bin/python -I scripts/seed_knowledge_points.py  # 考点种子（大纲细目入 knowledge_points，幂等，含旧标注归一）
 ```
 
 ## 自动化测试

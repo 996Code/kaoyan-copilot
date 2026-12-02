@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
@@ -6,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api import admin, ai, auth, catalog, exams, knowledge, kp, paper_gen, papers, plan, practice, review, vocab, wrongbook
 from app.core.auth import current_user
+from app.core.bootstrap import run_bootstrap
 
 # 本地源码布局: <root>/backend/app/main.py -> BACKEND_DIR=backend, PROJECT_ROOT=root
 # 容器布局:     /app/app/main.py          -> BACKEND_DIR=/app, PROJECT_ROOT=/app（frontend 在其中）
@@ -14,7 +16,15 @@ PROJECT_ROOT = BACKEND_DIR if (BACKEND_DIR / "frontend").is_dir() else BACKEND_D
 # 反向代理子路径（如 nginx /kaoyan/ -> 本服务），由环境变量 APP_PREFIX 注入，默认根路径
 APP_PREFIX = os.environ.get("APP_PREFIX", "").rstrip("/")
 
-app = FastAPI(title="考研助手", docs_url=APP_PREFIX + "/api/docs")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # 启动自检：建缺失表/补列/考点种子（幂等）——服务器部署不再需要手动迁移脚本
+    run_bootstrap()
+    yield
+
+
+app = FastAPI(title="考研助手", docs_url=APP_PREFIX + "/api/docs", lifespan=lifespan)
 
 
 @app.middleware("http")
