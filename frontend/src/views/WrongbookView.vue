@@ -230,12 +230,6 @@ onBeforeUnmount(() => {
       <div v-if="subjectsError" class="error-state" role="alert">{{ subjectsError }} <n-button @click="loadSubjects">重试科目加载</n-button></div>
     </n-card>
 
-    <!-- 考点筛选生效提示（考点入口在「知识 → 考点掌握」） -->
-    <div v-if="kpFilter" class="kp-active">
-      考点「{{ kpFilter }}」的错题
-      <button type="button" class="kp-clear" aria-label="清除考点筛选" @click="pickKp(kpFilter)">清除 ✕</button>
-    </div>
-
     <div v-if="loading" style="display:flex;justify-content:center;padding:80px 0"><n-spin size="large" /></div>
     <div v-else-if="loadError" class="error-state" role="alert">{{ loadError }} <n-button @click="load">重试错题加载</n-button></div>
     <n-empty v-else-if="!items.length" description="这个视图下没有错题——要么你很强，要么还没开始做题"
@@ -321,13 +315,11 @@ onBeforeUnmount(() => {
 .wb-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .subject-segment { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); }
 .subject-segment .n-button { min-height: 36px; font-size: 13px; }
-.mod-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.mod-chips { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
+.mod-chips .n-button { min-height: 32px; font-size: 12.5px; padding: 0 8px; }
 .mastered-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); margin-left: auto; }
 .mastered-seg .n-button { min-height: 36px; font-size: 13px; }
 .wb-filters .n-button { min-width: 0; }
-/* 考点筛选提示条 */
-.kp-active { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--blue-deep); background: var(--blue-bg); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
-.kp-clear { margin-left: auto; border: none; background: none; color: var(--blue); cursor: pointer; font-size: 13px; padding: 4px 6px; min-height: 32px; }
 .master-action, .nav-bar .n-button { min-height:44px; }
 .error-state { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:14px 0; }
 .nav-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; margin-bottom: 12px; gap: 8px; }
