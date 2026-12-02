@@ -288,7 +288,9 @@ onBeforeUnmount(() => {
       <div class="wb-card panel">
         <div class="wb-meta">
           <n-tag type="error" size="small">错 {{ item.wrong_count }} 次</n-tag>
-          <n-tag v-for="kp in item.question.kps || []" :key="kp" size="small" :bordered="false" class="wb-kp-tag">{{ kp }}</n-tag>
+          <n-tag v-for="kp in item.question.kps || []" :key="kp" size="small" :bordered="false" class="wb-kp-tag"
+            role="button" :aria-pressed="kpFilter === kp" title="点击筛选该考点的错题"
+            @click="pickKp(kp)">{{ kp }}</n-tag>
           <n-tag v-if="item.question.disputed" type="warning" size="small">答案存在版本争议</n-tag>
           <n-tag v-if="item.mastered" type="success" size="small">已消灭</n-tag>
           <span class="muted meta-text">
@@ -364,7 +366,7 @@ onBeforeUnmount(() => {
 .nav-grid.open { display: block; }
 .wb-card { padding: 16px 18px; margin-bottom: 14px; }
 .wb-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.wb-kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); }
+.wb-kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); cursor: pointer; }
 .meta-text { font-size: 12.5px; }
 .verdict { margin-top: 8px; font-size: 14px; padding: 8px 12px; background: var(--line-soft); border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; }
 .kp-link { border: none; background: none; cursor: pointer; margin-left: auto; padding: 6px 4px 6px 12px; font-size: 13px; color: var(--blue); min-height: 36px; }
