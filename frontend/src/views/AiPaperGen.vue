@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NEmpty, NProgress, NSpin, NTag, useDialog, useMessage } from 'naive-ui'
 import { api } from '../api'
 
@@ -21,6 +21,19 @@ const moduleList = computed(() => {
   const s = subjects.value.find((x) => x.code === subject.value)
   return s ? s.modules : []
 })
+
+// 薄弱考点预览（正确率 < 70% 的，最多 6 个；无作答数据时隐藏）
+const weakKps = ref([])
+async function loadWeakKps() {
+  try {
+    const stats = await api(`/api/kp/stats?subject=${subject.value}`)
+    weakKps.value = stats
+      .filter((k) => k.attempted > 0 && (k.accuracy == null || k.accuracy < 0.7))
+      .slice(0, 6)
+  } catch { /* 静默：预览性数据 */ }
+}
+watch(subject, loadWeakKps)
+const weakLabel = (k) => `${k.name} ${k.accuracy == null ? '—' : Math.round(k.accuracy * 100) + '%'}`
 const subjectName = (c) => (c === 'gz199' ? '199 管综' : '英语二')
 const DIFF = { basic: '基础', standard: '标准', advanced: '冲刺' }
 const fmtTime = (iso) => String(iso || '').replace('T', ' ').slice(5, 16)
@@ -112,7 +125,10 @@ function retry(job) {
   }).finally(() => { creating.value = false })
 }
 
-onMounted(load)
+onMounted(() => {
+  load()
+  loadWeakKps()
+})
 onBeforeUnmount(stopPolling)
 </script>
 
@@ -158,13 +174,20 @@ onBeforeUnmount(stopPolling)
       </div>
       <div class="field-row">
         <span class="field-label muted">定向</span>
-        <div class="weak-toggle">
-          <n-button size="small" :aria-pressed="focusWeak"
-            :type="focusWeak ? 'primary' : 'default'" @click="focusWeak = !focusWeak">
-            优先补薄弱（按错题考点）
-          </n-button>
-          <span class="muted weak-hint">勾选后重点命制你近期错得最多的考点</span>
+        <div class="seg">
+          <n-button size="small" :aria-pressed="!focusWeak" :type="!focusWeak ? 'primary' : 'default'"
+            @click="focusWeak = false">均衡出题</n-button>
+          <n-button size="small" :aria-pressed="focusWeak" :type="focusWeak ? 'primary' : 'default'"
+            @click="focusWeak = true">优先补薄弱</n-button>
         </div>
+      </div>
+      <!-- 补薄弱时的考点预览（有错题数据才显示） -->
+      <div v-if="focusWeak && weakKps.length" class="weak-kps" aria-label="薄弱考点">
+        <span class="muted weak-kps-label">薄弱考点</span>
+        <span v-for="k in weakKps" :key="k.name" class="weak-chip">{{ weakLabel(k) }}</span>
+      </div>
+      <div v-else-if="focusWeak && !weakKps.length" class="weak-kps">
+        <span class="muted weak-kps-label">暂无考点作答数据，先做几题再来定向</span>
       </div>
       <n-button type="primary" :loading="creating" class="gen-btn" @click="create">生成试卷</n-button>
       <p class="muted aip-hint">
@@ -216,18 +239,19 @@ onBeforeUnmount(stopPolling)
 
 <style scoped>
 .page-h2 { font-size: 20px; }
-.gen-form { border-radius: var(--r-card); padding: 16px 18px; margin-bottom: 14px; }
-.field-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 12px; }
+.gen-form { border-radius: var(--r-card); padding: 14px 16px; margin-bottom: 14px; display: grid; gap: 10px; }
+.field-row { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; }
 .field-label { font-size: 13px; }
-.weak-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; }
-.weak-toggle .n-button { min-height: 40px; }
-.weak-hint { font-size: 12px; }
-.seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; border-radius: 8px; background: var(--line-soft); }
-.seg .n-button { min-width: 0; min-height: 40px; }
+.weak-kps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 64px; margin-top: -2px; }
+.weak-kps-label { font-size: 12px; }
+.weak-chip { font-size: 12px; padding: 2px 10px; border-radius: 99px; background: var(--warn-bg); color: var(--warn-ink); white-space: nowrap; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); max-width: 360px; }
+.seg .n-button { min-width: 0; min-height: 36px; font-size: 13px; }
+.seg-wrap { max-width: 360px; }
 .mod-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.mod-chips .n-button { min-height: 40px; }
-.gen-btn { width: 100%; min-height: 44px; margin-top: 2px; }
-.aip-hint { font-size: 12px; margin: 10px 0 0; line-height: 1.6; }
+.mod-chips .n-button { min-height: 36px; font-size: 13px; }
+.gen-btn { width: 100%; min-height: 44px; }
+.aip-hint { font-size: 12px; margin: 0; line-height: 1.6; }
 .aip-sub { font-size: 13px; }
 .job-list { display: flex; flex-direction: column; gap: 10px; }
 .job-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; border-radius: 8px; }
@@ -239,9 +263,11 @@ onBeforeUnmount(stopPolling)
 .jc-running { color: var(--blue); font-size: 14px; }
 .job-card .n-button { min-height: 44px; }
 @media (max-width: 768px) {
-  .aip-sub, .field-label, .aip-hint, .weak-hint { display: none; }
-  .field-row { grid-template-columns: minmax(0, 1fr); margin-bottom: 10px; }
-  .gen-form { padding: 12px 14px; }
+  .aip-sub, .field-label, .aip-hint { display: none; }
+  .gen-form { padding: 12px 14px; gap: 8px; }
+  .field-row { grid-template-columns: minmax(0, 1fr); }
+  .seg { max-width: none; }
+  .weak-kps { padding-left: 0; }
   .job-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .job-card .n-button { width: 100%; }
 }

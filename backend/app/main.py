@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app.api import admin, ai, auth, catalog, exams, knowledge, paper_gen, papers, plan, practice, review, vocab, wrongbook
+from app.api import admin, ai, auth, catalog, exams, knowledge, kp, paper_gen, papers, plan, practice, review, vocab, wrongbook
 from app.core.auth import current_user
 
 # 本地源码布局: <root>/backend/app/main.py -> BACKEND_DIR=backend, PROJECT_ROOT=root
@@ -29,7 +29,7 @@ app.include_router(auth.router, prefix=APP_PREFIX)
 for r in (
     catalog.router, papers.router, exams.router, practice.router,
     wrongbook.router, ai.router, review.router, vocab.router, plan.router, admin.router,
-    knowledge.router, paper_gen.router,
+    knowledge.router, paper_gen.router, kp.router,
 ):
     app.include_router(r, prefix=APP_PREFIX, dependencies=[Depends(current_user)])
 

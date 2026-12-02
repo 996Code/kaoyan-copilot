@@ -43,6 +43,18 @@ const moduleOptions = computed(() => [
 const item = computed(() => items.value[idx.value] || null)
 const activeStats = ref({})
 
+/* ---------- 考点掌握度（折叠面板） ---------- */
+const kpStats = ref([])
+const showKp = ref(false)
+async function loadKpStats() {
+  try {
+    kpStats.value = await api(`/api/kp/stats?subject=${subject.value}`)
+  } catch { /* 静默：面板可缺省 */ }
+}
+const kpWidth = (k) => (k.accuracy == null ? '0%' : `${Math.max(3, Math.round(k.accuracy * 100))}%`)
+const kpClass = (k) => (k.accuracy == null || k.accuracy < 0.5 ? 'bad' : k.accuracy < 0.8 ? 'mid' : 'ok')
+watch(subject, loadKpStats)
+
 async function load() {
   const version = ++loadVersion
   clearTimeout(advanceTimer)
@@ -165,6 +177,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onKey)
   await loadSubjects()
   load()
+  loadKpStats()
 })
 onBeforeUnmount(() => {
   loadVersion += 1
@@ -196,6 +209,24 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="subjectsError" class="error-state" role="alert">{{ subjectsError }} <n-button @click="loadSubjects">重试科目加载</n-button></div>
     </n-card>
+
+    <!-- 考点掌握度（AI 卷题目带考点标注；正确率升序） -->
+    <div v-if="kpStats.length" class="kp-panel panel">
+      <div class="kp-head" role="button" tabindex="0" :aria-expanded="showKp"
+        @click="showKp = !showKp" @keydown.enter="showKp = !showKp">
+        <b>考点掌握</b>
+        <span class="muted kp-summary">{{ kpStats.length }} 个考点 · 最薄弱 {{ kpStats[0]?.name }}</span>
+        <span class="kp-arrow">{{ showKp ? '▾' : '▸' }}</span>
+      </div>
+      <div v-show="showKp" class="kp-rows">
+        <div v-for="k in kpStats" :key="k.name" class="kp-row" :title="`${k.name}：答 ${k.attempted} 题，对 ${k.correct}，待巩固 ${k.wrong_open}`">
+          <span class="kp-name">{{ k.name }}</span>
+          <span class="kp-bar"><span class="kp-fill" :style="{ width: kpWidth(k) }" :class="kpClass(k)"></span></span>
+          <span class="kp-val muted">{{ k.accuracy == null ? '—' : Math.round(k.accuracy * 100) + '%' }}</span>
+          <span class="muted kp-meta">{{ k.attempted }} 题<template v-if="k.wrong_open"> · 待巩固 {{ k.wrong_open }}</template></span>
+        </div>
+      </div>
+    </div>
 
     <div v-if="loading" style="display:flex;justify-content:center;padding:80px 0"><n-spin size="large" /></div>
     <div v-else-if="loadError" class="error-state" role="alert">{{ loadError }} <n-button @click="load">重试错题加载</n-button></div>
@@ -276,6 +307,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .wb-filters { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(140px,180px) auto; align-items:end; gap:10px; }
+/* 考点掌握度面板 */
+.kp-panel { border-radius: var(--r-card); margin-bottom: 12px; padding: 10px 14px; }
+.kp-head { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; user-select: none; }
+.kp-head b { font-size: 14px; }
+.kp-summary { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kp-arrow { margin-left: auto; color: var(--t3); }
+.kp-rows { display: grid; gap: 8px; padding: 4px 0 6px; }
+.kp-row { display: grid; grid-template-columns: 110px minmax(60px, 1fr) 44px minmax(80px, auto); gap: 10px; align-items: center; font-size: 13px; }
+.kp-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kp-bar { height: 8px; border-radius: 99px; background: var(--line-soft); overflow: hidden; }
+.kp-fill { display: block; height: 100%; border-radius: 99px; }
+.kp-fill.bad { background: var(--bad); } .kp-fill.mid { background: var(--warn-ink); } .kp-fill.ok { background: var(--ok); }
+.kp-val { text-align: right; font-variant-numeric: tabular-nums; }
+.kp-meta { text-align: right; font-size: 12px; white-space: nowrap; }
 .subject-segment { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
 .wb-stats { display:flex; flex-wrap:wrap; gap:6px; align-self:center; }
 .stat-chip { font-size:12px; background:var(--line-soft); border-radius:6px; padding:5px 8px; }
@@ -307,5 +352,10 @@ onBeforeUnmount(() => {
   .nav-prev { grid-area:2 / 1; }
   .nav-next { grid-area:2 / 2; }
   .wb-card { padding:14px; }
+  .kp-row { grid-template-columns: minmax(80px, 1fr) 44px minmax(70px, auto); }
+  .kp-name { grid-row: 1; }
+  .kp-bar { grid-column: 1 / -1; grid-row: 2; }
+  .kp-val { text-align: right; }
+  .kp-meta { grid-row: 1; }
 }
 </style>
