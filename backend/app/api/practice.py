@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.auth import current_user
@@ -32,7 +32,11 @@ def questions(
     if mod is None:
         raise HTTPException(status_code=404, detail="模块不存在")
 
-    stmt = select(Question).where(Question.module_id == mod.id)
+    stmt = select(Question).where(
+        Question.module_id == mod.id,
+        # 专项练习只抽真题入库的题，AI 生成卷的题走模考（保持题库纯净）
+        or_(Question.source_note.is_(None), Question.source_note != "AI 生成"),
+    )
     if year:
         stmt = stmt.where(Question.year == year)
     if min_number is not None:

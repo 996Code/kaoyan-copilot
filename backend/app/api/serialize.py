@@ -21,6 +21,7 @@ def question_dict(q: Question, include_answer: bool = False) -> dict:
         "image_path": q.image_path,
         "has_answer": q.answer is not None,
         "disputed": bool(raw.get("answer_disputed")),
+        "kps": [kp.name for kp in q.knowledge_points] if q.knowledge_points else [],
     }
     if include_answer:
         d["answer"] = q.answer

@@ -50,6 +50,31 @@ class FakeLLM:
                     ))
             return json.dumps(letters)
 
+        if "阅读理解 Part A" in prompt:  # en2 阅读
+            return json.dumps({
+                "material": "The rise of remote work has changed city life...",
+                "questions": [
+                    {"stem": f"EN题{i}", "options": [{"key": k, "text": f"opt {k}"} for k in "ABCD"],
+                     "answer": "A", "kp": "细节题", "analysis": f"定位第{i}段"}
+                    for i in range(1, 6)
+                ],
+            }, ensure_ascii=False)
+        if "观点匹配" in prompt:  # en2 新题型
+            return json.dumps({
+                "material": "Scholars disagree on urban planning...",
+                "options": {k: f"statement {k}" for k in "ABCDEFG"},
+                "questions": [
+                    {"stem": f"MATCH题{i}", "answer": "A", "kp": "观点匹配", "analysis": "原文第2段"}
+                    for i in range(1, 6)
+                ],
+            }, ensure_ascii=False)
+        if "翻译题" in prompt:  # en2 翻译
+            return json.dumps({
+                "material": "Wearable devices have become part of daily life...",
+                "answer": "可穿戴设备已成为日常生活的一部分……",
+                "analysis": "1. 定语从句前置 2. 被动语态转主动",
+            }, ensure_ascii=False)
+
         if "论证有效性分析题" in prompt:  # gz_small 作文生成
             return json.dumps({
                 "material": "某公司利润逐年上升，由此可见明年利润也必然上升……",
@@ -197,6 +222,47 @@ def test_ai_paper_full_flow(client, seed, fake_llm):
                     json={"exam_id": exam_id, "question_id": essay["id"]})
     assert r.status_code == 200
     assert r.json()["cached"] is True
+    assert fake_llm.grade_calls == 1
+
+
+def test_ai_paper_en2_translation_flow(client, seed, fake_llm):
+    """英二专项（阅读+新题型+翻译）：覆盖翻译单元「Unit=group/payload=essay」的落库路径与翻译自动批改。"""
+    headers = {"Authorization": "Bearer " + _token(client)}
+    r = client.post("/api/ai-paper/jobs", headers=headers, json={
+        "subject": "en2", "mode": "partial", "difficulty": "standard",
+        "modules": ["reading", "translation"], "focus_weak": True,
+    })
+    assert r.status_code == 200, r.text
+    job = _wait_job(client, headers, r.json())
+    assert job["question_count"] == 5 * 2 + 5 + 1  # 2 篇阅读 + 新题型 + 翻译
+    paper_id = job["paper_id"]
+
+    r = client.post("/api/exams", headers=headers, json={"paper_id": paper_id})
+    data = r.json()
+    exam_id = data["exam"]["id"]
+    flat = []
+    for sec in data["paper"]["sections"]:
+        for b in sec["blocks"]:
+            if b["kind"] == "group":
+                flat += [q for q in b["group"]["questions"]]
+            else:
+                flat.append(b["question"])
+    assert len(flat) == 16
+    # 阅读题组带考点标注
+    reading_q = next(q for q in flat if q["number"] == 1)
+    assert reading_q["kps"] == ["细节题"]
+    translation = next(q for q in flat if q["qtype"] == "translation")
+    assert translation["kps"] == []
+
+    answers = {str(q["id"]): ("A" if q["qtype"] == "single_choice" else "可穿戴设备改变了人们的日常生活。")
+               for q in flat}
+    r = client.post(f"/api/exams/{exam_id}/submit", headers=headers, json={"answers": answers})
+    assert r.status_code == 200, r.text
+    assert r.json()["exam"]["grading_status"] == "pending"
+
+    g = _wait_grading(client, headers, exam_id)
+    assert g["grading_status"] == "done"
+    assert g["subjective_total"] == 15.0  # 翻译 15 分
     assert fake_llm.grade_calls == 1
 
 

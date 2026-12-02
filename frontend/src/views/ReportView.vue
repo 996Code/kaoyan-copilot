@@ -300,6 +300,9 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
             {{ results[String(currentItem.q.id)]?.is_correct === true ? '答对'
               : results[String(currentItem.q.id)]?.is_correct === false ? '答错' : currentItem.q.qtype === 'single_choice' ? '未作答' : '主观题' }}
           </n-tag>
+          <n-tag v-if="currentItem.q.kps?.length" size="small" :bordered="false" class="kp-tag">
+            {{ currentItem.q.kps.join(' · ') }}
+          </n-tag>
           <n-tag v-if="currentItem.q.disputed" type="warning" size="small">该题答案存在版本争议</n-tag>
           <span class="muted" style="font-size:12px">
             第 {{ currentItem.q.number }} 题 · {{ sections[currentItem.sectionIndex]?.name }} · 得分
@@ -401,6 +404,7 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
 .review-empty { padding: 32px 0; }
 .review-card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-bottom: 14px; }
 .rc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); }
 .rc-head > span { min-width: 0; overflow-wrap: anywhere; }
 .verdict { margin-top: 10px; padding: 8px 12px; background: var(--line-soft); border-radius: 8px; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }

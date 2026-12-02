@@ -31,6 +31,7 @@ class GenIn(BaseModel):
     mode: str = "full"  # full / partial
     difficulty: str = "standard"  # basic / standard / advanced
     modules: list[str] = []
+    focus_weak: bool = False  # 按用户错题考点分布定向命制
 
 
 def _job_dict(job: PaperGenJob, paper: dict | None = None) -> dict:
@@ -116,7 +117,10 @@ async def create_job(
     job = PaperGenJob(
         user_id=user.id,
         subject_code=body.subject,
-        params={"mode": body.mode, "difficulty": body.difficulty, "modules": modules},
+        params={
+            "mode": body.mode, "difficulty": body.difficulty,
+            "modules": modules, "focus_weak": body.focus_weak,
+        },
         status="queued",
         stage="排队中…",
     )

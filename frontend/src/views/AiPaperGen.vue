@@ -10,6 +10,7 @@ const subjects = ref([])
 const subject = ref('gz199')
 const mode = ref('full') // full=整卷 / partial=专项
 const difficulty = ref('standard')
+const focusWeak = ref(false) // 优先补薄弱（按错题考点分布定向）
 const selected = ref([]) // 专项卷勾选的模块码
 const jobs = ref([])
 const loading = ref(true)
@@ -80,6 +81,7 @@ async function create() {
       body: {
         subject: subject.value, mode: mode.value, difficulty: difficulty.value,
         modules: mode.value === 'partial' ? selected.value : [],
+        focus_weak: focusWeak.value,
       },
     })
     jobs.value.unshift(job)
@@ -154,6 +156,16 @@ onBeforeUnmount(stopPolling)
             :type="difficulty === key ? 'primary' : 'default'" @click="difficulty = key">{{ label }}</n-button>
         </div>
       </div>
+      <div class="field-row">
+        <span class="field-label muted">定向</span>
+        <div class="weak-toggle">
+          <n-button size="small" :aria-pressed="focusWeak"
+            :type="focusWeak ? 'primary' : 'default'" @click="focusWeak = !focusWeak">
+            优先补薄弱（按错题考点）
+          </n-button>
+          <span class="muted weak-hint">勾选后重点命制你近期错得最多的考点</span>
+        </div>
+      </div>
       <n-button type="primary" :loading="creating" class="gen-btn" @click="create">生成试卷</n-button>
       <p class="muted aip-hint">
         整卷按真题题量（管综 57 题 / 英二 48 题）；专项小卷约 5-10 分钟、整卷约 15-25 分钟，
@@ -207,6 +219,9 @@ onBeforeUnmount(stopPolling)
 .gen-form { border-radius: var(--r-card); padding: 16px 18px; margin-bottom: 14px; }
 .field-row { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: center; margin-bottom: 12px; }
 .field-label { font-size: 13px; }
+.weak-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 40px; }
+.weak-toggle .n-button { min-height: 40px; }
+.weak-hint { font-size: 12px; }
 .seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 4px; border-radius: 8px; background: var(--line-soft); }
 .seg .n-button { min-width: 0; min-height: 40px; }
 .mod-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -224,7 +239,7 @@ onBeforeUnmount(stopPolling)
 .jc-running { color: var(--blue); font-size: 14px; }
 .job-card .n-button { min-height: 44px; }
 @media (max-width: 768px) {
-  .aip-sub, .field-label, .aip-hint { display: none; }
+  .aip-sub, .field-label, .aip-hint, .weak-hint { display: none; }
   .field-row { grid-template-columns: minmax(0, 1fr); margin-bottom: 10px; }
   .gen-form { padding: 12px 14px; }
   .job-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }

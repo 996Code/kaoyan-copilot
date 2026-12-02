@@ -221,11 +221,73 @@ def _option_keys(n: int) -> list[str]:
     return [chr(ord("A") + i) for i in range(n)]
 
 
-def _batch_prompt(u: Unit, difficulty: str) -> str:
+def _kp_menu(session: Session, subject_code: str) -> dict[str, list[str]]:
+    """按模块取考点菜单（knowledge_points 表）；空则返回空 dict，prompt 退化为准自拟考点。"""
+    from app.models import KnowledgePoint, Module, Subject
+
+    rows = session.execute(
+        select(KnowledgePoint.name, Module.code)
+        .join(Module, KnowledgePoint.module_id == Module.id)
+        .join(Subject, Module.subject_id == Subject.id)
+        .where(Subject.code == subject_code)
+        .order_by(KnowledgePoint.sort, KnowledgePoint.id)
+    ).all()
+    menu: dict[str, list[str]] = {}
+    for name, module_code in rows:
+        menu.setdefault(module_code, []).append(name)
+    return menu
+
+
+def _weak_focus(session: Session, user_id: int, subject_code: str) -> list[str]:
+    """取用户在该科目下答错最多的考点（AI 卷带考点标注的题），用于薄弱定向出题。"""
+    from sqlalchemy import func as _func
+
+    from app.models import AnswerRecord, Question, QuestionGroup, question_knowledge_point
+    from app.models.catalog import KnowledgePoint
+
+    stmt = (
+        select(KnowledgePoint.name, _func.count().label("n"))
+        .join(question_knowledge_point, question_knowledge_point.c.knowledge_point_id == KnowledgePoint.id)
+        .join(Question, Question.id == question_knowledge_point.c.question_id)
+        .join(AnswerRecord, AnswerRecord.question_id == Question.id)
+        .where(
+            AnswerRecord.user_id == user_id,
+            AnswerRecord.is_correct.is_(False),
+            Question.module_id.in_(
+                select(Module.id).where(
+                    Module.subject_id.in_(select(Subject.id).where(Subject.code == subject_code))
+                )
+            ),
+        )
+        .group_by(KnowledgePoint.name)
+        .order_by(_func.count().desc())
+        .limit(8)
+    )
+    rows = session.execute(stmt).all()
+    return [r[0] for r in rows]
+
+
+def _kp_section(u: Unit, menu: dict[str, list[str]], weak: list[str]) -> str:
+    """prompt 的考点段：菜单 + 覆盖度要求 + 薄弱定向。"""
+    kps = menu.get(u.module, [])
+    parts = []
+    if kps:
+        parts.append(f"考点菜单（每题的 kp 字段必须从中选取）：{'、'.join(kps)}")
+    else:
+        parts.append("每题的 kp 字段填一个规范的考点名（如：数列/平面几何/词义辨析/主旨题）")
+    if u.kind == "choice_batch" and u.n >= 5:
+        parts.append(f"{u.n} 题应覆盖至少 {min(4, u.n)} 个不同考点，考点分布尽量均匀")
+    if weak:
+        parts.append(f"【定向】用户近期这些考点错得最多，优先重点命制：{'、'.join(weak)}")
+    return "\n".join(parts)
+
+
+def _batch_prompt(u: Unit, difficulty: str, kp_menu: dict | None = None, weak: list[str] | None = None) -> str:
     diff = DIFF_LABELS.get(difficulty, DIFF_LABELS["standard"])
+    kp = _kp_section(u, kp_menu or {}, weak or [])
     if u.tag == "问题求解":
         desc = (
-            f"命制 {u.n} 道 199 管综数学「问题求解」题（初等数学：算术/代数/几何/数据分析，覆盖不同考点）。"
+            f"命制 {u.n} 道 199 管综数学「问题求解」题（初等数学，按考点菜单覆盖不同考点）。"
             f"每题 5 个选项 A-E，有且仅有 1 个正确。难度：{diff}。"
         )
     elif u.tag == "条件充分性判断":
@@ -244,7 +306,7 @@ def _batch_prompt(u: Unit, difficulty: str) -> str:
     out_fmt = (
         '{"stem": "题干文本（数学公式用 $...$ LaTeX，条件充分性判断题干末尾换行给出条件（1）… 条件（2）…）", '
         '"options": [{"key": "A", "text": "…"}, …], "answer": "正确选项字母", '
-        '"analysis": "解析（80-150 字，给关键推理/计算步骤）"}'
+        '"kp": "考点名", "analysis": "解析（80-150 字，给关键推理/计算步骤）"}'
     )
     if u.fixed_options:
         # 条充：选项固定，模型不重复输出（省 token 也防照抄走样），由代码注入
@@ -254,20 +316,22 @@ def _batch_prompt(u: Unit, difficulty: str) -> str:
         )
         out_fmt = (
             '{"stem": "题干文本（先给命题/结论，末尾换行给出条件（1）… 条件（2）…，数学公式用 $...$ LaTeX）", '
-            '"answer": "正确选项字母", "analysis": "解析（80-150 字，给关键推理/计算步骤）"}'
+            '"answer": "正确选项字母", "kp": "考点名", "analysis": "解析（80-150 字，给关键推理/计算步骤）"}'
         )
     return (
         f"{desc}\n"
         "严格输出 JSON 数组，每道题为一个对象：\n"
         f"{out_fmt}\n"
         "要求：题干自洽无歧义、数字计算准确、干扰项合理且与正确项可区分；题目之间相互独立；"
-        "不得照抄任何真题原题。只输出 JSON 数组，不要 markdown 代码块。"
+        "不得照抄任何真题原题。只输出 JSON 数组，不要 markdown 代码块。\n"
+        f"{kp}\n"
         f"{fixed}"
     )
 
 
-def _group_prompt(u: Unit, difficulty: str) -> str:
+def _group_prompt(u: Unit, difficulty: str, kp_menu: dict | None = None, weak: list[str] | None = None) -> str:
     diff = DIFF_LABELS.get(difficulty, DIFF_LABELS["standard"])
+    kp = _kp_section(u, kp_menu or {}, weak or [])
     if u.gtype == "cloze":
         return (
             "命制一篇考研英语二完形填空：约 180 词的连贯英语短文，挖 10 个空，"
@@ -275,20 +339,24 @@ def _group_prompt(u: Unit, difficulty: str) -> str:
             f"每空 4 个选项 A-D，有且仅有 1 个最佳答案。难度：{diff}。\n"
             "严格输出 JSON 对象：\n"
             '{"material": "短文全文（含空位标记）", "questions": [{"answer": "字母", '
+            '"kp": "考点名（词义辨析/固定搭配/逻辑衔接/语法结构等）", '
             '"analysis": "该空考点与解题依据（30-60 字）"}], '
             '"options": [["词A","词B","词C","词D"], …每个空的4个候选词按此顺序给出]}\n'
             "注意：candidate 词须词性/语义合理干扰；questions 数组按空位 1..N 顺序，不需要 stem 字段；"
-            "options 与 questions 一一对应（我会用其拼装选项）。只输出 JSON。"
+            "options 与 questions 一一对应（我会用其拼装选项）。只输出 JSON。\n"
+            f"{kp}"
         )
     if u.gtype == "reading":
         return (
             f"命制一篇考研英语二阅读理解 Part A：约 350-450 词的英语文章（话题：社会/科技/商业/教育等，"
             f"风格贴近 The Economist/The Guardian），后附 5 道单选题（A-D，有且仅有 1 个正确）。"
-            f"难度：{diff}。题型混合：主旨/细节/推断/词义/态度。\n"
+            f"难度：{diff}。5 题题型混合：主旨/细节/推断/词义/态度。\n"
             "严格输出 JSON 对象：\n"
             '{"material": "文章全文", "questions": [{"stem": "题干", "options": '
-            '[{"key": "A", "text": "…"}, …4项], "answer": "字母", "analysis": "定位与解题依据（50-100字）"}]}\n'
-            "只输出 JSON，不要 markdown 代码块。"
+            '[{"key": "A", "text": "…"}, …4项], "answer": "字母", "kp": "题型考点（主旨题/细节题/推断题/词义题/态度题）", '
+            '"analysis": "定位与解题依据（50-100字）"}]}\n'
+            "只输出 JSON，不要 markdown 代码块。\n"
+            f"{kp}"
         )
     # matching：新题型（观点匹配）
     return (
@@ -298,9 +366,10 @@ def _group_prompt(u: Unit, difficulty: str) -> str:
         f"{DIFF_LABELS.get(difficulty, DIFF_LABELS['standard'])}。\n"
         "严格输出 JSON 对象：\n"
         '{"material": "文章全文", "options": {"A": "陈述…", "B": "…", …共7条}, '
-        '"questions": [{"stem": "题干（人名或观点摘录）", "answer": "字母", '
+        '"questions": [{"stem": "题干（人名或观点摘录）", "answer": "字母", "kp": "考点名", '
         '"analysis": "匹配依据（40-80字）"}]}\n'
-        "只输出 JSON，不要 markdown 代码块。"
+        "只输出 JSON，不要 markdown 代码块。\n"
+        f"{kp}"
     )
 
 
@@ -365,10 +434,13 @@ def _norm_question(qd: dict, keys: list[str]) -> dict | None:
     return qd
 
 
-async def _gen_unit(u: Unit, difficulty: str, cfg: dict, sem: asyncio.Semaphore) -> dict:
+async def _gen_unit(
+    u: Unit, difficulty: str, cfg: dict, sem: asyncio.Semaphore,
+    kp_menu: dict | None = None, weak: list[str] | None = None,
+) -> dict:
     """生成一个单元，返回统一结构 {kind, ...}（已做基本结构校验）。"""
     if u.kind == "choice_batch":
-        prompt = _batch_prompt(u, difficulty)
+        prompt = _batch_prompt(u, difficulty, kp_menu, weak)
         async with sem:
             data = await _call_json(
                 [{"role": "user", "content": prompt}], cfg, temperature=0.5
@@ -394,7 +466,7 @@ async def _gen_unit(u: Unit, difficulty: str, cfg: dict, sem: asyncio.Semaphore)
                 raise ValueError("翻译题生成结构不合格")
             return {"kind": "essay", "rubric": "translation", "essay": data}
 
-        prompt = _group_prompt(u, difficulty)
+        prompt = _group_prompt(u, difficulty, kp_menu, weak)
         async with sem:
             data = await _call_json([{"role": "user", "content": prompt}], cfg, temperature=0.5)
         if not isinstance(data, dict) or not data.get("material"):
@@ -418,6 +490,7 @@ async def _gen_unit(u: Unit, difficulty: str, cfg: dict, sem: asyncio.Semaphore)
                     "options": [{"key": chr(ord("A") + j), "text": str(w)} for j, w in enumerate(words[:4])],
                     "answer": answer,
                     "analysis": qs[i].get("analysis") or "",
+                    "kp": _as_text(qs[i].get("kp")),
                     "stem": "",
                 })
             return {"kind": "group", "gtype": "cloze", "material": data["material"], "questions": questions}
@@ -437,6 +510,7 @@ async def _gen_unit(u: Unit, difficulty: str, cfg: dict, sem: asyncio.Semaphore)
                     "stem": str(q.get("stem", "")).strip(),
                     "answer": answer,
                     "analysis": q.get("analysis") or "",
+                    "kp": _as_text(q.get("kp")),
                     "options": None,
                 })
             return {"kind": "group", "gtype": "matching", "material": data["material"],
@@ -544,9 +618,9 @@ async def _verify_unit(u: Unit, payload: dict, cfg: dict, sem: asyncio.Semaphore
     return bad
 
 
-async def _regen_question(u: Unit, difficulty: str, cfg: dict) -> dict:
+async def _regen_question(u: Unit, difficulty: str, cfg: dict, kp_menu: dict | None = None) -> dict:
     """校验不一致的单题重生成（一次一题，仅客观题批次支持）。"""
-    prompt = _batch_prompt(u, difficulty) + (
+    prompt = _batch_prompt(u, difficulty, kp_menu) + (
         "\n这次只命制 1 道题（此前有一道题的答案经独立解答校验不一致，"
         "请命一道新的同类题并反复验算，确保答案唯一正确）。输出只含 1 个对象的 JSON 数组。"
     )
@@ -577,6 +651,26 @@ def _module_map(session: Session, subject_id: int) -> dict[str, Module]:
     return {m.code: m for m in mods}
 
 
+def _link_kp(session: Session, q: Question, module_id: int, kp_name: str) -> None:
+    """把题目挂到考点（按模块内名称匹配；没有则自建，考点树随生成自然生长）。"""
+    from app.models.catalog import KnowledgePoint
+
+    name = _as_text(kp_name).strip()
+    if not name:
+        return
+    kp = session.scalar(
+        select(KnowledgePoint).where(
+            KnowledgePoint.module_id == module_id, KnowledgePoint.name == name
+        )
+    )
+    if kp is None:
+        kp = KnowledgePoint(module_id=module_id, code=f"ai_{name[:32]}", name=name, sort=999)
+        session.add(kp)
+        session.flush()
+    if kp not in q.knowledge_points:
+        q.knowledge_points.append(kp)
+
+
 def _persist(session: Session, job: PaperGenJob, units: list[Unit], payloads: list[dict],
              difficulty: str, duration: int) -> tuple[int, int]:
     subject = session.scalar(select(Subject).where(Subject.code == job.subject_code))
@@ -592,11 +686,12 @@ def _persist(session: Session, job: PaperGenJob, units: list[Unit], payloads: li
 
     total_score = 0.0
     for u, payload in zip(units, payloads):
-        if u.kind == "choice_batch":
+        # 注意按 payload 结构分支：翻译单元 Unit.kind=group 但产出 essay 结构
+        if payload["kind"] == "choice_batch":
             total_score += u.score * len(payload["questions"])
-        elif u.kind == "group":
+        elif payload["kind"] == "group":
             total_score += u.score * len(payload["questions"])
-        else:
+        else:  # essay / translation
             total_score += u.score
 
     paper = Paper(
@@ -622,7 +717,7 @@ def _persist(session: Session, job: PaperGenJob, units: list[Unit], payloads: li
             sections[u.section] = sec
         raw_common = {"ai": True, "difficulty": difficulty}
 
-        if u.kind == "choice_batch":
+        if payload["kind"] == "choice_batch":
             for qd in payload["questions"]:
                 qnum += 1
                 q = Question(
@@ -633,10 +728,11 @@ def _persist(session: Session, job: PaperGenJob, units: list[Unit], payloads: li
                 )
                 session.add(q)
                 session.flush()
+                _link_kp(session, q, mods[u.module].id, qd.get("kp"))
                 session.add(PaperQuestion(section_id=sec.id, question_id=q.id, sort=qnum))
                 sec.score_subtotal = (sec.score_subtotal or 0) + u.score
                 created += 1
-        elif u.kind == "group":
+        elif payload["kind"] == "group":
             gtype = payload.get("gtype")
             g = QuestionGroup(
                 module_id=mods[u.module].id, year=year, material=payload["material"],
@@ -656,6 +752,7 @@ def _persist(session: Session, job: PaperGenJob, units: list[Unit], payloads: li
                 )
                 session.add(q)
                 session.flush()
+                _link_kp(session, q, mods[u.module].id, qd.get("kp"))
                 session.add(PaperQuestion(section_id=sec.id, question_id=q.id, group_id=g.id, sort=qnum))
                 sec.score_subtotal = (sec.score_subtotal or 0) + u.score
                 created += 1
@@ -723,6 +820,11 @@ async def _generate(session: Session, job: PaperGenJob) -> tuple[int, int]:
     units, duration = build_units(job.subject_code, params.get("mode", "full"), params.get("modules", []))
     difficulty = params.get("difficulty", "standard")
     sem = asyncio.Semaphore(CONCURRENCY)
+    # 考点菜单（knowledge_points 种子）+ 薄弱定向（focus_weak 时按用户错题分布）
+    kp_menu = _kp_menu(session, job.subject_code)
+    weak: list[str] = []
+    if params.get("focus_weak"):
+        weak = _weak_focus(session, job.user_id, job.subject_code)
 
     # 阶段一：并行生成（进度 5→70）
     total_weight = sum(u.weight for u in units)
@@ -736,11 +838,11 @@ async def _generate(session: Session, job: PaperGenJob) -> tuple[int, int]:
         t0 = _time.monotonic()
         print(f"[paper_gen] unit#{i} {u.tag} 开始生成", flush=True)
         try:
-            payload = await _gen_unit(u, difficulty, cfg, sem)
+            payload = await _gen_unit(u, difficulty, cfg, sem, kp_menu, weak)
         except Exception:
             # 单元失败重试一次（网络抖动/JSON 偶发）
             print(f"[paper_gen] unit#{i} {u.tag} 首次失败，重试", flush=True)
-            payload = await _gen_unit(u, difficulty, cfg, sem)
+            payload = await _gen_unit(u, difficulty, cfg, sem, kp_menu, weak)
         print(f"[paper_gen] unit#{i} {u.tag} 完成，耗时 {_time.monotonic() - t0:.1f}s", flush=True)
         async with lock:
             done_weight += u.weight
@@ -764,7 +866,7 @@ async def _generate(session: Session, job: PaperGenJob) -> tuple[int, int]:
         if u.kind == "choice_batch":
             for idx in list(bad):
                 try:
-                    new_q = await _regen_question(u, difficulty, cfg)
+                    new_q = await _regen_question(u, difficulty, cfg, kp_menu)
                     single = replace(u, n=1)
                     # 单题复验：仍不一致则丢弃
                     recheck = await _verify_unit(single, {"questions": [new_q]}, cfg, sem)
