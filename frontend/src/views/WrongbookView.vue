@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  NButton, NCard, NEmpty, NSelect, NSpin, NTag, useMessage,
+  NButton, NCard, NEmpty, NSpin, NTag, useMessage,
 } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
@@ -42,32 +42,28 @@ let advanceTimer = null
 const showNav = ref(false) // 答题卡面板
 const collapseAnalysis = ref({}) // qid -> bool（默认展开解析）
 
-const moduleOptions = computed(() => [
-  { label: '全部模块', value: null },
-  ...modules.value.map((m) => ({ label: m.name, value: m.code })),
-])
-
 const item = computed(() => items.value[idx.value] || null)
 const activeStats = ref({})
 
-/* ---------- 考点掌握度（折叠面板；点考点行筛选错题） ---------- */
-const kpStats = ref([])
-const showKp = ref(false)
+/* ---------- 考点筛选（入口在「知识 → 考点掌握」，此处仅承接深链与提示条） ---------- */
 const kpFilter = ref(null) // 当前按考点筛选的考点名
 if (deepKp) kpFilter.value = deepKp // 深链预置（声明后应用）
-async function loadKpStats() {
-  try {
-    kpStats.value = await api(`/api/kp/stats?subject=${subject.value}`)
-  } catch { /* 静默：面板可缺省 */ }
-}
 function pickKp(name) {
   kpFilter.value = kpFilter.value === name ? null : name
-  showKp.value = false
   load()
 }
-const kpWidth = (k) => (k.accuracy == null ? '0%' : `${Math.max(3, Math.round(k.accuracy * 100))}%`)
-const kpClass = (k) => (k.accuracy == null || k.accuracy < 0.5 ? 'bad' : k.accuracy < 0.8 ? 'mid' : 'ok')
-watch(subject, () => { kpFilter.value = null; loadKpStats() })
+watch(subject, () => { kpFilter.value = null })
+
+// 模块 chips 计数：待巩固视图显 active，已消灭视图显 mastered
+function modCount(code) {
+  const st = activeStats.value[code]
+  if (!st) return 0
+  return showMastered.value ? st.mastered : st.active
+}
+function totalCount(mastered) {
+  return Object.values(activeStats.value).reduce(
+    (s, st) => s + (mastered ? st.mastered : st.active), 0)
+}
 
 async function load() {
   const version = ++loadVersion
@@ -192,7 +188,6 @@ onMounted(async () => {
   window.addEventListener('keydown', onKey)
   await loadSubjects()
   load()
-  loadKpStats()
 })
 onBeforeUnmount(() => {
   loadVersion += 1
@@ -203,51 +198,39 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <!-- 筛选条 -->
+    <!-- 筛选条：科目 / 模块 chips（带计数） / 待巩固-已消灭 -->
     <n-card :bordered="false" style="border-radius: var(--r-card); margin-bottom: 12px">
       <div class="wb-filters">
         <div class="subject-segment" role="group" aria-label="错题科目">
-        <n-button v-for="s in subjects" :key="s.code" size="small" :disabled="mastering"
-          :type="subject === s.code ? 'primary' : 'default'" @click="subject = s.code">
-          {{ s.name }}
-        </n-button>
+          <n-button v-for="s in subjects" :key="s.code" size="small" :disabled="mastering"
+            :type="subject === s.code ? 'primary' : 'default'" @click="subject = s.code">
+            {{ s.name }}
+          </n-button>
         </div>
-        <div class="wb-stats">
-        <span v-for="(st, code) in activeStats" :key="code" class="muted stat-chip">
-          {{ (modules.find(m => m.code === code)?.name) || code }}：待巩固 {{ st.active }}
-        </span>
+        <div class="mod-chips" role="group" aria-label="模块筛选">
+          <n-button size="small" :disabled="mastering" :aria-pressed="!moduleFilter"
+            :type="!moduleFilter ? 'primary' : 'default'" @click="moduleFilter = null">全部</n-button>
+          <n-button v-for="m in modules" :key="m.code" size="small" :disabled="mastering"
+            :aria-pressed="moduleFilter === m.code"
+            :type="moduleFilter === m.code ? 'primary' : 'default'" @click="moduleFilter = m.code">
+            {{ m.name }}<template v-if="modCount(m.code)"> · {{ modCount(m.code) }}</template>
+          </n-button>
         </div>
-        <div class="filter-field"><span>模块</span><n-select v-model:value="moduleFilter" aria-label="错题模块" :input-props="{ 'aria-label': '错题模块' }" :disabled="mastering || !subjectDetails.length" :options="moduleOptions" /></div>
-        <n-button class="mastered-filter" size="small" :disabled="mastering" :type="showMastered ? 'warning' : 'default'" @click="showMastered = !showMastered">
-          {{ showMastered ? '看已消灭' : '看待巩固' }}
-        </n-button>
+        <div class="mastered-seg" role="group" aria-label="错题状态">
+          <n-button size="small" :disabled="mastering" :aria-pressed="!showMastered"
+            :type="!showMastered ? 'primary' : 'default'" @click="showMastered = false">
+            待巩固<template v-if="totalCount(false)"> · {{ totalCount(false) }}</template>
+          </n-button>
+          <n-button size="small" :disabled="mastering" :aria-pressed="showMastered"
+            :type="showMastered ? 'primary' : 'default'" @click="showMastered = true">
+            已消灭<template v-if="totalCount(true)"> · {{ totalCount(true) }}</template>
+          </n-button>
+        </div>
       </div>
       <div v-if="subjectsError" class="error-state" role="alert">{{ subjectsError }} <n-button @click="loadSubjects">重试科目加载</n-button></div>
     </n-card>
 
-    <!-- 考点掌握度（点击考点行→筛选该考点错题） -->
-    <div v-if="kpStats.length" class="kp-panel panel">
-      <div class="kp-head" role="button" tabindex="0" :aria-expanded="showKp"
-        @click="showKp = !showKp" @keydown.enter="showKp = !showKp">
-        <b>考点掌握</b>
-        <span class="muted kp-summary">{{ kpStats.length }} 个考点 · 最薄弱 {{ kpStats[0]?.name }} · 点考点筛错题</span>
-        <span class="kp-arrow">{{ showKp ? '▾' : '▸' }}</span>
-      </div>
-      <div v-show="showKp" class="kp-rows">
-        <div v-for="k in kpStats" :key="k.name" class="kp-row" role="button" tabindex="0"
-          :class="{ picked: kpFilter === k.name }"
-          :aria-pressed="kpFilter === k.name"
-          :title="`${k.name}：答 ${k.attempted} 题，对 ${k.correct}，待巩固 ${k.wrong_open}。点击筛选该考点错题`"
-          @click="pickKp(k.name)" @keydown.enter="pickKp(k.name)">
-          <span class="kp-name">{{ k.name }}</span>
-          <span class="kp-bar"><span class="kp-fill" :style="{ width: kpWidth(k) }" :class="kpClass(k)"></span></span>
-          <span class="kp-val muted">{{ k.accuracy == null ? '—' : Math.round(k.accuracy * 100) + '%' }}</span>
-          <span class="muted kp-meta">{{ k.attempted }} 题<template v-if="k.wrong_open"> · 待巩固 {{ k.wrong_open }}</template></span>
-        </div>
-      </div>
-    </div>
-
-    <!-- 考点筛选生效提示 -->
+    <!-- 考点筛选生效提示（考点入口在「知识 → 考点掌握」） -->
     <div v-if="kpFilter" class="kp-active">
       考点「{{ kpFilter }}」的错题
       <button type="button" class="kp-clear" aria-label="清除考点筛选" @click="pickKp(kpFilter)">清除 ✕</button>
@@ -334,31 +317,18 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.wb-filters { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(140px,180px) auto; align-items:end; gap:10px; }
-/* 考点掌握度面板 */
-.kp-panel { border-radius: var(--r-card); margin-bottom: 12px; padding: 10px 14px; }
-.kp-head { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; user-select: none; }
-.kp-head b { font-size: 14px; }
-.kp-summary { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kp-arrow { margin-left: auto; color: var(--t3); }
-.kp-rows { display: grid; gap: 8px; padding: 4px 0 6px; }
-.kp-row { display: grid; grid-template-columns: 110px minmax(60px, 1fr) 44px minmax(80px, auto); gap: 10px; align-items: center; font-size: 13px; cursor: pointer; border-radius: 6px; padding: 2px 6px; }
-.kp-row:hover { background: var(--line-soft); }
-.kp-row.picked { background: var(--blue-bg); outline: 1px solid var(--blue-line); }
+/* 筛选条：科目 seg / 模块 chips / 待巩固-已消灭 seg，桌面一行流式 */
+.wb-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.subject-segment { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); }
+.subject-segment .n-button { min-height: 36px; font-size: 13px; }
+.mod-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.mastered-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); margin-left: auto; }
+.mastered-seg .n-button { min-height: 36px; font-size: 13px; }
+.wb-filters .n-button { min-width: 0; }
+/* 考点筛选提示条 */
 .kp-active { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--blue-deep); background: var(--blue-bg); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
 .kp-clear { margin-left: auto; border: none; background: none; color: var(--blue); cursor: pointer; font-size: 13px; padding: 4px 6px; min-height: 32px; }
-.kp-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kp-bar { height: 8px; border-radius: 99px; background: var(--line-soft); overflow: hidden; }
-.kp-fill { display: block; height: 100%; border-radius: 99px; }
-.kp-fill.bad { background: var(--bad); } .kp-fill.mid { background: var(--warn-ink); } .kp-fill.ok { background: var(--ok); }
-.kp-val { text-align: right; font-variant-numeric: tabular-nums; }
-.kp-meta { text-align: right; font-size: 12px; white-space: nowrap; }
-.subject-segment { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
-.wb-stats { display:flex; flex-wrap:wrap; gap:6px; align-self:center; }
-.stat-chip { font-size:12px; background:var(--line-soft); border-radius:6px; padding:5px 8px; }
-.filter-field { display:grid; gap:6px; min-width:0; font-size:12px; color:var(--t2); }
-.filter-field :deep(.n-base-selection) { min-height:44px; }
-.wb-filters .n-button, .master-action, .nav-bar .n-button { min-height:44px; }
+.master-action, .nav-bar .n-button { min-height:44px; }
 .error-state { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:14px 0; }
 .nav-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; margin-bottom: 12px; gap: 8px; }
 .nav-pos { font-size: 13.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
@@ -375,21 +345,14 @@ onBeforeUnmount(() => {
 .toggle { cursor: pointer; user-select: none; }
 .anscard .cell { width:44px; height:44px; flex-shrink:0; font-family:inherit; }
 @media (max-width:768px) {
-  .wb-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .subject-segment, .wb-stats { grid-column:1 / -1; }
-  .subject-segment { grid-row:1; }
-  .wb-stats { grid-row:3; }
+  .wb-filters { flex-direction: column; align-items: stretch; gap: 8px; }
+  .subject-segment { max-width: none; }
+  .mastered-seg { margin-left: 0; }
   .nav-bar { display:grid; grid-template-columns:minmax(0,1fr) auto; position:sticky; top:52px; z-index:15; background:var(--card,#fff); padding:8px; }
   .nav-pos { grid-area:1 / 1; white-space:nowrap; padding-left:8px; }
   .nav-toggle { grid-area:1 / 2; }
   .nav-prev { grid-area:2 / 1; }
   .nav-next { grid-area:2 / 2; }
   .wb-card { padding:14px; }
-  .kp-row { grid-template-columns: minmax(80px, 1fr) 44px minmax(70px, auto); }
-  .kp-name { grid-row: 1; }
-  .kp-bar { grid-column: 1 / -1; grid-row: 2; }
-  .kp-val { text-align: right; }
-  .kp-meta { grid-row: 1; }
-  .kp-summary { display: none; }
 }
 </style>
