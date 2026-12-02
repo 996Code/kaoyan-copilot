@@ -236,8 +236,8 @@ onBeforeUnmount(() => {
       style="margin:60px 0" />
 
     <template v-else-if="item">
-      <!-- 导航条 + 答题卡开关 -->
-      <div class="nav-bar panel">
+      <!-- 导航条 + 答题卡开关（单题时无意义，隐藏） -->
+      <div v-if="items.length > 1" class="nav-bar panel">
         <n-button class="nav-prev" quaternary size="small" :disabled="idx === 0 || mastering" @click="goto(idx - 1)">‹ 上一题</n-button>
         <span class="nav-pos">第 {{ idx + 1 }} / {{ items.length }} 题</span>
         <n-button class="nav-toggle" size="small" :aria-expanded="showNav" @click="showNav = !showNav">答题卡</n-button>
@@ -245,7 +245,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 答题卡面板 -->
-      <div class="nav-grid panel" :class="{ open: showNav }">
+      <div v-if="items.length > 1" class="nav-grid panel" :class="{ open: showNav }">
         <div class="anscard">
           <button v-for="(it, i) in items" :key="it.question.id" type="button" class="cell"
             :class="{ answered: it.mastered, current: i === idx }"
