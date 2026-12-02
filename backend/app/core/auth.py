@@ -55,17 +55,21 @@ def issue_token(user_id: int, token_version: int = 0) -> str:
     return f"{payload}.{sig}"
 
 
-def verify_token(token: str, token_version: int = 0) -> int | None:
-    """校验签名与有效期，返回 user_id；无效返回 None。"""
+def verify_token(token: str) -> tuple[int, int] | None:
+    """校验签名与有效期，返回 (user_id, token_version)；无效返回 None。
+
+    token_version 由调用方与用户当前值比对（重置密码后旧令牌失效）；
+    这里只保证签名合法、未过期，不能单凭它判定令牌仍有效。
+    """
     try:
         payload, sig = token.rsplit(".", 1)
         user_id, version, exp = payload.split(".")
-        if int(version) != token_version or int(exp) < time.time():
+        if int(exp) < time.time():
             return None
         expect = hmac.new(settings.token_secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
         if not secrets.compare_digest(sig, expect):
             return None
-        return int(user_id)
+        return int(user_id), int(version)
     except (ValueError, AttributeError):
         return None
 
@@ -103,12 +107,15 @@ def current_user(request: Request, session: Session = Depends(get_session)) -> "
     token = auth.removeprefix("Bearer ").strip()
     from app.models.user import User
 
-    user_id = verify_token(token)
-    if user_id is None:
+    decoded = verify_token(token)
+    if decoded is None:
         raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
-    user = session.get(User, user_id)
+    uid, token_ver = decoded
+    user = session.get(User, uid)
     if user is None:
         raise HTTPException(status_code=401, detail="用户不存在")
+    if token_ver != (user.token_version or 0):
+        raise HTTPException(status_code=401, detail="登录已失效，请重新登录")
     return user
 
 

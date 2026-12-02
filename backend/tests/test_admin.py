@@ -54,3 +54,28 @@ def test_delete_user_cascades(client, seed):
     # 数据级联已清（复习卡计数回到基线）
     stats = client.get("/api/admin/stats", headers=admin).json()
     assert stats["review_cards"] >= 0
+
+
+def test_reset_password_keeps_new_login_working(client):
+    """回归：重置密码后 token_version+1，新令牌必须能用（旧实现恒按 0 校验 → 用户被永久踢回登录页）。"""
+    admin = _admin_headers(client)
+    victim = make_user(client, "resetme")
+    # 重置密码
+    users = client.get("/api/admin/users", headers=admin).json()
+    v = next(u for u in users if u["username"] == "resetme")
+    assert client.post(
+        f"/api/admin/users/{v['id']}/reset_password",
+        headers=admin,
+        json={"password": "newpass123"},
+    ).status_code == 200
+
+    # 旧令牌应失效
+    assert client.get("/api/auth/me", headers=victim).status_code == 401
+
+    # 新密码登录 → 令牌可正常访问
+    res = client.post("/api/auth/login", json={"username": "resetme", "password": "newpass123"})
+    assert res.status_code == 200
+    token = res.json()["token"]
+    h = {"Authorization": f"Bearer {token}"}
+    assert client.get("/api/auth/me", headers=h).status_code == 200
+    assert client.get("/api/plan/today", headers=h).status_code == 200
