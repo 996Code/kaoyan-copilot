@@ -49,6 +49,7 @@ def _last_wrong_answers(session: Session, user_id: int, question_ids: list[int])
 def list_wrong(
     subject: str,
     module: str | None = None,
+    kp: str | None = None,  # 按考点名筛（考点掌握面板点击进入）
     mastered: bool = False,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
@@ -64,6 +65,17 @@ def list_wrong(
     )
     if module:
         stmt = stmt.where(Module.code == module)
+    if kp:
+        from app.models.catalog import KnowledgePoint
+        from app.models.question import question_knowledge_point
+
+        stmt = stmt.where(
+            Question.id.in_(
+                select(question_knowledge_point.c.question_id)
+                .join(KnowledgePoint, KnowledgePoint.id == question_knowledge_point.c.knowledge_point_id)
+                .where(KnowledgePoint.name == kp)
+            )
+        )
 
     rows = session.execute(stmt).all()
     last_by_q = _last_wrong_answers(session, user.id, [q.id for _, q, _, _ in rows])

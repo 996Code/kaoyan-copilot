@@ -43,17 +43,23 @@ const moduleOptions = computed(() => [
 const item = computed(() => items.value[idx.value] || null)
 const activeStats = ref({})
 
-/* ---------- 考点掌握度（折叠面板） ---------- */
+/* ---------- 考点掌握度（折叠面板；点考点行筛选错题） ---------- */
 const kpStats = ref([])
 const showKp = ref(false)
+const kpFilter = ref(null) // 当前按考点筛选的考点名
 async function loadKpStats() {
   try {
     kpStats.value = await api(`/api/kp/stats?subject=${subject.value}`)
   } catch { /* 静默：面板可缺省 */ }
 }
+function pickKp(name) {
+  kpFilter.value = kpFilter.value === name ? null : name
+  showKp.value = false
+  load()
+}
 const kpWidth = (k) => (k.accuracy == null ? '0%' : `${Math.max(3, Math.round(k.accuracy * 100))}%`)
 const kpClass = (k) => (k.accuracy == null || k.accuracy < 0.5 ? 'bad' : k.accuracy < 0.8 ? 'mid' : 'ok')
-watch(subject, loadKpStats)
+watch(subject, () => { kpFilter.value = null; loadKpStats() })
 
 async function load() {
   const version = ++loadVersion
@@ -63,6 +69,7 @@ async function load() {
   try {
     const params = new URLSearchParams({ subject: subject.value, mastered: String(showMastered.value) })
     if (moduleFilter.value) params.set('module', moduleFilter.value)
+    if (kpFilter.value) params.set('kp', kpFilter.value)
     const [data, stats] = await Promise.all([
       api(`/api/wrongbook?${params}`),
       api(`/api/wrongbook/stats?subject=${subject.value}`),
@@ -210,22 +217,32 @@ onBeforeUnmount(() => {
       <div v-if="subjectsError" class="error-state" role="alert">{{ subjectsError }} <n-button @click="loadSubjects">重试科目加载</n-button></div>
     </n-card>
 
-    <!-- 考点掌握度（AI 卷题目带考点标注；正确率升序） -->
+    <!-- 考点掌握度（点击考点行→筛选该考点错题） -->
     <div v-if="kpStats.length" class="kp-panel panel">
       <div class="kp-head" role="button" tabindex="0" :aria-expanded="showKp"
         @click="showKp = !showKp" @keydown.enter="showKp = !showKp">
         <b>考点掌握</b>
-        <span class="muted kp-summary">{{ kpStats.length }} 个考点 · 最薄弱 {{ kpStats[0]?.name }}</span>
+        <span class="muted kp-summary">{{ kpStats.length }} 个考点 · 最薄弱 {{ kpStats[0]?.name }} · 点考点筛错题</span>
         <span class="kp-arrow">{{ showKp ? '▾' : '▸' }}</span>
       </div>
       <div v-show="showKp" class="kp-rows">
-        <div v-for="k in kpStats" :key="k.name" class="kp-row" :title="`${k.name}：答 ${k.attempted} 题，对 ${k.correct}，待巩固 ${k.wrong_open}`">
+        <div v-for="k in kpStats" :key="k.name" class="kp-row" role="button" tabindex="0"
+          :class="{ picked: kpFilter === k.name }"
+          :aria-pressed="kpFilter === k.name"
+          :title="`${k.name}：答 ${k.attempted} 题，对 ${k.correct}，待巩固 ${k.wrong_open}。点击筛选该考点错题`"
+          @click="pickKp(k.name)" @keydown.enter="pickKp(k.name)">
           <span class="kp-name">{{ k.name }}</span>
           <span class="kp-bar"><span class="kp-fill" :style="{ width: kpWidth(k) }" :class="kpClass(k)"></span></span>
           <span class="kp-val muted">{{ k.accuracy == null ? '—' : Math.round(k.accuracy * 100) + '%' }}</span>
           <span class="muted kp-meta">{{ k.attempted }} 题<template v-if="k.wrong_open"> · 待巩固 {{ k.wrong_open }}</template></span>
         </div>
       </div>
+    </div>
+
+    <!-- 考点筛选生效提示 -->
+    <div v-if="kpFilter" class="kp-active">
+      考点「{{ kpFilter }}」的错题
+      <button type="button" class="kp-clear" aria-label="清除考点筛选" @click="pickKp(kpFilter)">清除 ✕</button>
     </div>
 
     <div v-if="loading" style="display:flex;justify-content:center;padding:80px 0"><n-spin size="large" /></div>
@@ -314,7 +331,11 @@ onBeforeUnmount(() => {
 .kp-summary { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kp-arrow { margin-left: auto; color: var(--t3); }
 .kp-rows { display: grid; gap: 8px; padding: 4px 0 6px; }
-.kp-row { display: grid; grid-template-columns: 110px minmax(60px, 1fr) 44px minmax(80px, auto); gap: 10px; align-items: center; font-size: 13px; }
+.kp-row { display: grid; grid-template-columns: 110px minmax(60px, 1fr) 44px minmax(80px, auto); gap: 10px; align-items: center; font-size: 13px; cursor: pointer; border-radius: 6px; padding: 2px 6px; }
+.kp-row:hover { background: var(--line-soft); }
+.kp-row.picked { background: var(--blue-bg); outline: 1px solid var(--blue-line); }
+.kp-active { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--blue-deep); background: var(--blue-bg); border-radius: 8px; padding: 8px 12px; margin-bottom: 10px; }
+.kp-clear { margin-left: auto; border: none; background: none; color: var(--blue); cursor: pointer; font-size: 13px; padding: 4px 6px; min-height: 32px; }
 .kp-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kp-bar { height: 8px; border-radius: 99px; background: var(--line-soft); overflow: hidden; }
 .kp-fill { display: block; height: 100%; border-radius: 99px; }
@@ -357,5 +378,6 @@ onBeforeUnmount(() => {
   .kp-bar { grid-column: 1 / -1; grid-row: 2; }
   .kp-val { text-align: right; }
   .kp-meta { grid-row: 1; }
+  .kp-summary { display: none; }
 }
 </style>
