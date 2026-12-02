@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
-  NButton, NCard, NEmpty, NSpin, NTag, useMessage,
+  NButton, NCard, NEmpty, NSelect, NSpin, NTag, useMessage,
 } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
@@ -198,15 +198,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <!-- 筛选条：科目 / 模块 chips（带计数） / 待巩固-已消灭 -->
+    <!-- 筛选条：科目下拉 / 模块 chips（带计数） / 待巩固-已消灭，一行流式 -->
     <n-card :bordered="false" style="border-radius: var(--r-card); margin-bottom: 12px">
       <div class="wb-filters">
-        <div class="subject-segment" role="group" aria-label="错题科目">
-          <n-button v-for="s in subjects" :key="s.code" size="small" :disabled="mastering"
-            :type="subject === s.code ? 'primary' : 'default'" @click="subject = s.code">
-            {{ s.name }}
-          </n-button>
-        </div>
+        <n-select class="subject-select" v-model:value="subject" aria-label="错题科目"
+          :disabled="mastering" :options="subjects.map((s) => ({ label: s.name, value: s.code }))" />
         <div class="mod-chips" role="group" aria-label="模块筛选">
           <n-button size="small" :disabled="mastering" :aria-pressed="!moduleFilter"
             :type="!moduleFilter ? 'primary' : 'default'" @click="moduleFilter = null">全部</n-button>
@@ -236,15 +232,7 @@ onBeforeUnmount(() => {
       style="margin:60px 0" />
 
     <template v-else-if="item">
-      <!-- 导航条 + 答题卡开关（单题时无意义，隐藏） -->
-      <div v-if="items.length > 1" class="nav-bar panel">
-        <n-button class="nav-prev" quaternary size="small" :disabled="idx === 0 || mastering" @click="goto(idx - 1)">‹ 上一题</n-button>
-        <span class="nav-pos">第 {{ idx + 1 }} / {{ items.length }} 题</span>
-        <n-button class="nav-toggle" size="small" :aria-expanded="showNav" @click="showNav = !showNav">答题卡</n-button>
-        <n-button class="nav-next" quaternary size="small" :disabled="idx === items.length - 1 || mastering" @click="goto(idx + 1)">下一题 ›</n-button>
-      </div>
-
-      <!-- 答题卡面板 -->
+      <!-- 答题卡面板（多题时呼出） -->
       <div v-if="items.length > 1" class="nav-grid panel" :class="{ open: showNav }">
         <div class="anscard">
           <button v-for="(it, i) in items" :key="it.question.id" type="button" class="cell"
@@ -261,7 +249,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- 当前错题 -->
+      <!-- 当前错题：头部两行 = 标签+标记按钮 / 元信息+翻页 -->
       <div class="wb-card panel">
         <div class="wb-meta">
           <n-tag type="error" size="small">错 {{ item.wrong_count }} 次</n-tag>
@@ -270,14 +258,22 @@ onBeforeUnmount(() => {
             @click="pickKp(kp)">{{ kp }}</n-tag>
           <n-tag v-if="item.question.disputed" type="warning" size="small">答案存在版本争议</n-tag>
           <n-tag v-if="item.mastered" type="success" size="small">已消灭</n-tag>
+          <n-button class="master-action" size="small" :loading="mastering" :type="item.mastered ? 'success' : 'default'"
+            @click="toggleMastered(item)">
+            {{ item.mastered ? '已消灭（撤销）' : '标记已消灭' }}
+          </n-button>
+        </div>
+        <div class="wb-sub">
           <span class="muted meta-text">
             {{ item.question.year }} 年 · {{ item.module.name }} · 第 {{ item.question.number }} 题
             · 最近做错 {{ (item.last_wrong_at || '').replace('T', ' ').slice(0, 16) }}
           </span>
-          <n-button class="master-action" size="small" :loading="mastering" :type="item.mastered ? 'success' : 'default'" style="margin-left:auto"
-            @click="toggleMastered(item)">
-            {{ item.mastered ? '已消灭（撤销）' : '标记已消灭' }}
-          </n-button>
+          <div v-if="items.length > 1" class="nav-strip">
+            <n-button class="nav-prev" quaternary size="tiny" :disabled="idx === 0 || mastering" @click="goto(idx - 1)">‹</n-button>
+            <span class="nav-pos">第 {{ idx + 1 }} / {{ items.length }} 题</span>
+            <n-button class="nav-toggle" quaternary size="tiny" :aria-expanded="showNav" @click="showNav = !showNav">答题卡</n-button>
+            <n-button class="nav-next" quaternary size="tiny" :disabled="idx === items.length - 1 || mastering" @click="goto(idx + 1)">›</n-button>
+          </div>
         </div>
 
         <GroupMaterial v-if="groupOf(item)" :key="item.question.id" :group="groupOf(item)" />
@@ -311,25 +307,27 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 筛选条：科目 seg / 模块 chips / 待巩固-已消灭 seg，桌面一行流式 */
+/* 筛选条：科目下拉 / 模块 chips / 待巩固-已消灭 seg，一行流式 */
 .wb-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.subject-segment { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); }
-.subject-segment .n-button { min-height: 36px; font-size: 13px; }
+.subject-select { width: 128px; flex: none; }
+.subject-select :deep(.n-base-selection) { min-height: 32px; }
 .mod-chips { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
 .mod-chips .n-button { min-height: 32px; font-size: 12.5px; padding: 0 8px; }
 .mastered-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); margin-left: auto; }
-.mastered-seg .n-button { min-height: 36px; font-size: 13px; }
+.mastered-seg .n-button { min-height: 32px; font-size: 12.5px; padding: 0 10px; }
 .wb-filters .n-button { min-width: 0; }
-.master-action, .nav-bar .n-button { min-height:44px; }
+.master-action { min-height: 32px; font-size: 12.5px; }
 .error-state { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:14px 0; }
-.nav-bar { display: flex; align-items: center; justify-content: space-between; padding: 8px 14px; margin-bottom: 12px; gap: 8px; }
-.nav-pos { font-size: 13.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.nav-pos { font-size: 12.5px; color: var(--t2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nav-grid { padding: 12px 14px; margin-bottom: 12px; display: none; }
 .nav-grid.open { display: block; }
-.wb-card { padding: 16px 18px; margin-bottom: 14px; }
-.wb-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.wb-card { padding: 14px 16px; margin-bottom: 14px; }
+.wb-meta { display: flex; align-items: center; gap: 8px; }
+.wb-sub { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; min-width: 0; }
+.nav-strip { display: flex; align-items: center; gap: 2px; flex: none; }
+.nav-strip .n-button { min-height: 28px; padding: 0 6px; }
 .wb-kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); cursor: pointer; }
-.meta-text { font-size: 12.5px; }
+.meta-text { font-size: 12.5px; min-width: 0; }
 .verdict { margin-top: 8px; font-size: 14px; padding: 8px 12px; background: var(--line-soft); border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; }
 .kp-link { border: none; background: none; cursor: pointer; margin-left: auto; padding: 6px 4px 6px 12px; font-size: 13px; color: var(--blue); min-height: 36px; }
 .kp-link:hover { text-decoration: underline; }
@@ -337,14 +335,13 @@ onBeforeUnmount(() => {
 .toggle { cursor: pointer; user-select: none; }
 .anscard .cell { width:44px; height:44px; flex-shrink:0; font-family:inherit; }
 @media (max-width:768px) {
-  .wb-filters { flex-direction: column; align-items: stretch; gap: 8px; }
-  .subject-segment { max-width: none; }
-  .mastered-seg { margin-left: 0; }
-  .nav-bar { display:grid; grid-template-columns:minmax(0,1fr) auto; position:sticky; top:52px; z-index:15; background:var(--card,#fff); padding:8px; }
-  .nav-pos { grid-area:1 / 1; white-space:nowrap; padding-left:8px; }
-  .nav-toggle { grid-area:1 / 2; }
-  .nav-prev { grid-area:2 / 1; }
-  .nav-next { grid-area:2 / 2; }
-  .wb-card { padding:14px; }
+  /* 行1：科目下拉 + 待巩固/已消灭；行2：模块 chips */
+  .wb-filters { flex-wrap: wrap; gap: 8px; }
+  .subject-select { width: 120px; }
+  .mastered-seg { flex: 1; margin-left: 0; }
+  .mod-chips { order: 3; flex-basis: 100%; }
+  .wb-sub { flex-wrap: wrap; }
+  .meta-text { flex-basis: 100%; }
+  .wb-card { padding:12px; }
 }
 </style>
