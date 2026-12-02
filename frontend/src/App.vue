@@ -23,7 +23,7 @@ const inExam = computed(() => route.path.startsWith('/exam/'))
 const isLogin = computed(() => route.path === '/login')
 const PAGE_TITLES = [
   ['/review', '复习中心'], ['/vocab', '背单词'], ['/practice', '练习'],
-  ['/wrongbook', '错题本'], ['/knowledge', '知识卡片'], ['/writing', '写作模板'],
+  ['/wrongbook', '错题本'], ['/knowledge', '知识'], ['/writing', '写作模板'],
   ['/admin', '系统管理'], ['/papers', '真题模考'],
   ['/history', '模考记录'], ['/report', '成绩报告'],
 ]

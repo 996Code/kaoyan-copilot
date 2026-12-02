@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import current_user
 from app.core.db import get_session
 from app.models import AnswerRecord, Module, Question, Subject, WrongItem
+from app.models.question import question_knowledge_point
 from app.models.user import User
 
 router = APIRouter(prefix="/api/wrongbook", tags=["wrongbook"])
@@ -67,7 +68,6 @@ def list_wrong(
         stmt = stmt.where(Module.code == module)
     if kp:
         from app.models.catalog import KnowledgePoint
-        from app.models.question import question_knowledge_point
 
         stmt = stmt.where(
             Question.id.in_(
@@ -79,6 +79,21 @@ def list_wrong(
 
     rows = session.execute(stmt).all()
     last_by_q = _last_wrong_answers(session, user.id, [q.id for _, q, _, _ in rows])
+    # 批量取考点标注（题目↔考点多对多）
+    kps_by_q: dict[int, list[str]] = {}
+    if rows:
+        from app.models.catalog import KnowledgePoint
+
+        kp_rows = session.execute(
+            select(
+                question_knowledge_point.c.question_id,
+                KnowledgePoint.name,
+            )
+            .join(KnowledgePoint, KnowledgePoint.id == question_knowledge_point.c.knowledge_point_id)
+            .where(question_knowledge_point.c.question_id.in_([q.id for _, q, _, _ in rows]))
+        ).all()
+        for qid, name in kp_rows:
+            kps_by_q.setdefault(qid, []).append(name)
     out = []
     for item, q, mod, _sub in rows:
         last = last_by_q.get(q.id)
@@ -94,6 +109,7 @@ def list_wrong(
                     "answer": q.answer if q.qtype == "single_choice" else None,
                     "analysis": q.analysis,
                     "disputed": bool((q.raw or {}).get("answer_disputed")),
+                    "kps": kps_by_q.get(q.id, []),
                     "group_title": q.group.title if q.group else None,
                     "group_material": q.group.material if q.group else None,
                     "group_options": q.group.options if q.group else None,

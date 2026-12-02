@@ -9,8 +9,10 @@ import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
+import { useRoute } from 'vue-router'
 
 const message = useMessage()
+const route = useRoute()
 
 const subjects = [
   { code: 'gz199', name: '199 管综' },
@@ -22,6 +24,11 @@ const subject = ref(saved.subject || 'gz199')
 const showMastered = ref(saved.showMastered || false)
 const moduleFilter = ref(saved.module ?? null)
 const idx = ref(saved.idx || 0)
+// 考点掌握页深链：/wrongbook?subject=gz199&kp=等差数列 直接筛该考点错题
+// （deepKp/deepSubject 在下方 kp 声明后应用，避免 TDZ）
+const deepKp = typeof route.query.kp === 'string' ? route.query.kp : ''
+const deepSubject = typeof route.query.subject === 'string' ? route.query.subject : ''
+if (deepSubject && subjects.some((s) => s.code === deepSubject)) subject.value = deepSubject
 
 const subjectDetails = ref([])
 const modules = computed(() => subjectDetails.value.find(s => s.code === subject.value)?.modules || [])
@@ -47,6 +54,7 @@ const activeStats = ref({})
 const kpStats = ref([])
 const showKp = ref(false)
 const kpFilter = ref(null) // 当前按考点筛选的考点名
+if (deepKp) kpFilter.value = deepKp // 深链预置（声明后应用）
 async function loadKpStats() {
   try {
     kpStats.value = await api(`/api/kp/stats?subject=${subject.value}`)
@@ -280,6 +288,7 @@ onBeforeUnmount(() => {
       <div class="wb-card panel">
         <div class="wb-meta">
           <n-tag type="error" size="small">错 {{ item.wrong_count }} 次</n-tag>
+          <n-tag v-for="kp in item.question.kps || []" :key="kp" size="small" :bordered="false" class="wb-kp-tag">{{ kp }}</n-tag>
           <n-tag v-if="item.question.disputed" type="warning" size="small">答案存在版本争议</n-tag>
           <n-tag v-if="item.mastered" type="success" size="small">已消灭</n-tag>
           <span class="muted meta-text">
@@ -355,6 +364,7 @@ onBeforeUnmount(() => {
 .nav-grid.open { display: block; }
 .wb-card { padding: 16px 18px; margin-bottom: 14px; }
 .wb-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.wb-kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); }
 .meta-text { font-size: 12.5px; }
 .verdict { margin-top: 8px; font-size: 14px; padding: 8px 12px; background: var(--line-soft); border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; }
 .kp-link { border: none; background: none; cursor: pointer; margin-left: auto; padding: 6px 4px 6px 12px; font-size: 13px; color: var(--blue); min-height: 36px; }

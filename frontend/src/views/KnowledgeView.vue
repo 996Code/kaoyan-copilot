@@ -6,13 +6,14 @@ import { api } from '../api'
 import { renderRich } from '../markdown'
 import AppIcon from '../components/AppIcon.vue'
 import WritingView from './WritingView.vue'
+import KpMastery from '../components/KpMastery.vue'
 
 const message = useMessage()
 const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
-// 页内页签：知识卡片 / 写作模板，支持 /knowledge?tab=writing 深链
-const pageTab = ref('cards')
+// 页内页签：知识卡片 / 考点掌握 / 写作模板，支持 ?tab=kp|writing 深链
+const pageTab = ref(['kp', 'writing'].includes(route.query.tab) ? route.query.tab : 'cards')
 const groups = ref([])
 const loadError = ref('')
 const failedCategory = ref(null)
@@ -171,10 +172,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
       </div>
       <div class="page-seg" role="group" aria-label="知识板块">
       <n-button size="small" :aria-pressed="pageTab === 'cards'" :type="pageTab === 'cards' ? 'primary' : 'default'" @click="pageTab = 'cards'">知识卡片</n-button>
+      <n-button size="small" :aria-pressed="pageTab === 'kp'" :type="pageTab === 'kp' ? 'primary' : 'default'" @click="pageTab = 'kp'">考点掌握</n-button>
       <n-button size="small" :aria-pressed="pageTab === 'writing'" :type="pageTab === 'writing' ? 'primary' : 'default'" @click="pageTab = 'writing'">写作模板</n-button>
     </div>
 
     <WritingView v-if="pageTab === 'writing'" embedded />
+    <KpMastery v-else-if="pageTab === 'kp'" embedded />
 
     <div v-else>
     <div v-if="loading" style="display:flex;justify-content:center;padding:80px 0"><n-spin size="large" /></div>
@@ -260,7 +263,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </template>
 
 <style scoped>
-.page-seg { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
+.page-seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
 .page-seg .n-button { min-height:44px; }
 .kb-head { display:flex; align-items:baseline; gap:12px; margin:6px 0 14px; }
 .kb-head h1 { font-size:20px; font-weight:700; margin:0; }

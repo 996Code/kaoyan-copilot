@@ -69,8 +69,6 @@ def stats(subject: str, user: User = Depends(current_user), session: Session = D
 
     out = []
     for name, attempted, correct, wrong in rows:
-        if attempted == 0 and wrong == 0:
-            continue  # 未作答且无错题的考点不占版面
         out.append({
             "name": name,
             "attempted": int(attempted),
