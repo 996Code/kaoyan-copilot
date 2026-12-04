@@ -23,13 +23,28 @@ from app.core.settings_store import get_llm_config  # noqa: E402
 from app.models import KnowledgePoint, Module, Subject  # noqa: E402
 
 BATCH = 8
-PROMPT = """你是考研（199 管综/英语二）与软考（信息系统项目管理师）辅导老师。
-下面给出 {n} 个考点标题（可能带「章 / 节」或「章>节」路径前缀，正文只讲考点本身）。
-为每个考点写一份考前速览讲解，markdown 格式，300-500 字，结构固定：
+PROMPT_GX = """你是软考高级「信息系统项目管理师」辅导老师。
+下面给出 {n} 个考点标题（可能带「章 / 节」路径前缀，正文只讲考点本身）。
 
-### {{考点名}}
+【版本红线】内容必须以《信息系统项目管理师教程》第 4 版（清华大学出版社 2023，基于 PMBOK 第七版与 2023 年新考试大纲）为唯一依据：
+- 过程数、输入输出、ITTO 采用第 4 版口径；绩效域考点必须讲 8 大绩效域（干系人/团队/开发方法与生命周期/规划/项目工作/交付/测量/不确定性）与价值交付系统；
+- 严禁混入旧版第 3 版教程 / PMBOK 第六版的过时表述；新旧口径冲突时一律以第 4 版为准。
+
+为每个考点写一份考前速览讲解，markdown 格式，300-500 字，结构固定（不要输出考点名标题行）：
 **是什么**：一两句定义。
 **核心要点**：- 开头的 3-5 条要点（最常考的细分内容、数字/口诀优先）。
+**怎么考**：一两句——常见题型与设错角度（结合近两年机考批次真题风格）。
+
+严格只输出 JSON：[{{"name": "考点原名（一字不差）", "content": "上述markdown"}}, ...]
+
+考点列表：
+{names}
+"""
+
+PROMPT_KY = """你是全国硕士研究生招生考试管理类联考（199 管综：数学/逻辑/写作）与英语（二）的辅导老师。
+下面给出 {n} 个考点标题。为每个考点写一份考前速览讲解，markdown 格式，300-500 字，结构固定（不要输出考点名标题行）：
+**是什么**：一两句定义（以最新联考考纲与主流教材口径为准）。
+**核心要点**：- 开头的 3-5 条要点（最常考的细分内容、公式/秒杀技巧优先）。
 **怎么考**：一两句——常见题型与设错角度。
 
 严格只输出 JSON：[{{"name": "考点原名（一字不差）", "content": "上述markdown"}}, ...]
@@ -37,6 +52,11 @@ PROMPT = """你是考研（199 管综/英语二）与软考（信息系统项目
 考点列表：
 {names}
 """
+
+
+def prompt_for(subject_code, n, names):
+    tpl = PROMPT_GX if subject_code == "gaoxiang" else PROMPT_KY
+    return tpl.format(n=n, names=names)
 
 
 async def run(args) -> None:
@@ -62,7 +82,7 @@ async def run(args) -> None:
             names = "\n".join(f"{j+1}. {k.name}" for j, k in enumerate(batch))
             try:
                 data = await _call_json(
-                    [{"role": "user", "content": PROMPT.format(n=len(batch), names=names)}],
+                    [{"role": "user", "content": prompt_for(args.subject or "mixed", len(batch), names)}],
                     cfg, temperature=0.3,
                 )
                 # 容错：LLM 可能返回 {"items": [...]} 或单对象

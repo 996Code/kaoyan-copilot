@@ -106,6 +106,35 @@ def ensure_schema() -> None:
         ))
 
 
+def seed_kp_content() -> None:
+    """考点讲解内容固化填充：随代码走（LLM 预生成后经 export_kp_content.py 导出为常量）。
+
+    只填充 description 为 NULL 的考点（幂等；人工/后续生成的内容不被覆盖）。
+    """
+    try:
+        from app.core.kp_content_data import KP_CONTENT
+    except ImportError:
+        return  # 常量文件尚未导出
+    from app.core.db import SessionLocal
+
+    with SessionLocal() as s:
+        filled = 0
+        for kp in s.scalars(select(KnowledgePoint)).all():
+            if kp.description is not None:
+                continue
+            m = s.get(Module, kp.module_id)
+            sub = s.get(Subject, m.subject_id) if m else None
+            if sub is None:
+                continue
+            content = KP_CONTENT.get((sub.code, kp.name))
+            if content:
+                kp.description = content
+                filled += 1
+        s.commit()
+        if filled:
+            print(f"[bootstrap] 考点内容填充 {filled} 条")
+
+
 def seed_knowledge_points() -> None:
     """考点种子 upsert + 旧标注归一（幂等）。"""
     from app.core.db import SessionLocal
@@ -168,3 +197,4 @@ def seed_knowledge_points() -> None:
 def run_bootstrap() -> None:
     ensure_schema()
     seed_knowledge_points()
+    seed_kp_content()
