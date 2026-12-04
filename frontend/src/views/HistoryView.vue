@@ -13,16 +13,16 @@ const papers = ref({})
 
 onMounted(async () => {
   try {
-    const [hist, gz, en] = await Promise.all([
+    const subs = subjectsForTrack(await api('/api/subjects'))
+    const [hist, ...paperLists] = await Promise.all([
       api('/api/exams/history'),
-      api('/api/papers?subject=gz199'),
-      api('/api/papers?subject=en2'),
+      ...subs.map((x) => api(`/api/papers?subject=${x.code}`)),
     ])
     papers.value = {}
-    // 试卷列表暂不返回科目字段，保留两个带科目筛选的请求来源。
-    for (const [list, subject] of [[gz, 'gz199'], [en, 'en2']]) {
-      for (const p of list) papers.value[p.id] = { ...p, subject_code: subject }
-    }
+    // 试卷列表暂不返回科目字段，借各科卷单补科目归属。
+    subs.forEach((sub, i) => {
+      for (const p of paperLists[i]) papers.value[p.id] = { ...p, subject_code: sub.code }
+    })
     records.value = hist
   } catch (e) {
     message.error(e.message)
@@ -33,7 +33,7 @@ onMounted(async () => {
 
 const subjectName = (id, r) => {
   const code = r?.subject_code || papers.value[id]?.subject_code
-  return code === 'gz199' ? '管综' : code === 'en2' ? '英二' : '科目待确认'
+  return code ? subjectLabel(code) : '科目待确认'
 }
 const paperYear = (id, r) => r?.paper_name && r.paper_source === 'ai'
   ? 'AI' : (papers.value[id]?.year || '年份待确认')

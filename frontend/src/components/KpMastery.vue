@@ -2,15 +2,17 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { NButton, NSpin } from 'naive-ui'
 import { api } from '../api'
+import { subjectLabel, subjectsForTrack } from '../track.js'
 
 // 考点掌握：列出全部考点 + 正确率 + 待巩固错题；点考点跳错题本深链筛选
 const props = defineProps({ embedded: { type: Boolean, default: false } })
 
-const subject = ref('gz199')
+const subjects = ref([]) // 当前考试类别下的科目
+const subject = ref('')
 const stats = ref([])
 const loading = ref(true)
 
-const subjectName = (c) => (c === 'gz199' ? '199 管综' : '英语二')
+const subjectName = (c) => subjectLabel(c)
 
 // 有作答的考点按正确率升序（薄弱在前），未作答的排后面灰显
 const ordered = computed(() => {
@@ -36,7 +38,13 @@ const summary = computed(() => {
 const pct = (k) => (k.accuracy == null ? null : Math.round(k.accuracy * 100))
 const barClass = (k) => (k.accuracy == null ? '' : k.accuracy < 0.5 ? 'bad' : k.accuracy < 0.8 ? 'mid' : 'ok')
 
+async function init() {
+  subjects.value = subjectsForTrack(await api('/api/subjects'))
+  if (!subject.value) subject.value = subjects.value[0]?.code || ''
+  else load()
+}
 async function load() {
+  if (!subject.value) return
   loading.value = true
   try {
     stats.value = await api(`/api/kp/stats?subject=${subject.value}`)
@@ -45,15 +53,15 @@ async function load() {
   }
 }
 watch(subject, load)
-onMounted(load)
+onMounted(init)
 </script>
 
 <template>
   <div :class="embedded ? '' : 'page'">
     <div class="subj-bar" role="group" aria-label="考点科目">
-      <n-button v-for="c in ['gz199', 'en2']" :key="c" size="small"
-        :aria-pressed="subject === c" :type="subject === c ? 'primary' : 'default'" @click="subject = c">
-        {{ subjectName(c) }}
+      <n-button v-for="c in subjects" :key="c.code" size="small"
+        :aria-pressed="subject === c.code" :type="subject === c.code ? 'primary' : 'default'" @click="subject = c.code">
+        {{ subjectName(c.code) }}
       </n-button>
     </div>
 

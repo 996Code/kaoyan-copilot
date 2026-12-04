@@ -5,6 +5,7 @@ import {
 } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
+import { subjectsForTrack } from '../track.js'
 import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
@@ -15,13 +16,11 @@ import { useRoute } from 'vue-router'
 const message = useMessage()
 const route = useRoute()
 
-const subjects = [
-  { code: 'gz199', name: '199 管综' },
-  { code: 'en2', name: '英语二' },
-]
+// 科目清单按当前考试类别动态取（loadSubjects 拉取）； saved 默认值域校验在载入后做
+const subjects = []
 // 恢复上次的筛选与浏览位置
 const saved = recall('wb_state', {}) || {}
-const subject = ref(saved.subject || 'gz199')
+const subject = ref(saved.subject || '')
 const showMastered = ref(saved.showMastered || false)
 const moduleFilter = ref(saved.module ?? null)
 const idx = ref(saved.idx || 0)
@@ -29,7 +28,7 @@ const idx = ref(saved.idx || 0)
 // （deepKp/deepSubject 在下方 kp 声明后应用，避免 TDZ）
 const deepKp = typeof route.query.kp === 'string' ? route.query.kp : ''
 const deepSubject = typeof route.query.subject === 'string' ? route.query.subject : ''
-if (deepSubject && subjects.some((s) => s.code === deepSubject)) subject.value = deepSubject
+// 深链科目合法性等科目清单到位后在 loadSubjects 里校验
 
 const subjectDetails = ref([])
 const modules = computed(() => subjectDetails.value.find(s => s.code === subject.value)?.modules || [])
@@ -198,7 +197,15 @@ function onKey(e) {
 async function loadSubjects() {
   subjectsError.value = ''
   try {
-    subjectDetails.value = await api('/api/subjects')
+    subjectDetails.value = subjectsForTrack(await api('/api/subjects'))
+    // 上次停的科目不属于当前类别（如切了考研/高项）→ 回到本类别第一个
+    if (!subjectDetails.value.some((x) => x.code === subject.value)) {
+      subject.value = subjectDetails.value[0]?.code || ''
+    }
+    // 深链指定科目：合法则覆盖默认（考点掌握页「练相关错题」入口）
+    if (deepSubject && subjectDetails.value.some((x) => x.code === deepSubject)) {
+      subject.value = deepSubject
+    }
     if (moduleFilter.value && !modules.value.some(m => m.code === moduleFilter.value)) moduleFilter.value = null
   } catch (e) {
     if (e.status === 401) return
@@ -225,7 +232,7 @@ onBeforeUnmount(() => {
     <n-card :bordered="false" style="border-radius: var(--r-card); margin-bottom: 12px">
       <div class="wb-filters">
         <n-select class="subject-select" v-model:value="subject" aria-label="错题科目"
-          :disabled="mastering" :options="subjects.map((s) => ({ label: s.name, value: s.code }))" />
+          :disabled="mastering" :options="subjectDetails.map((s) => ({ label: s.name, value: s.code }))" />
         <div class="mod-chips" role="group" aria-label="模块筛选">
           <n-button size="small" :disabled="mastering" :aria-pressed="!moduleFilter"
             :type="!moduleFilter ? 'primary' : 'default'" @click="moduleFilter = null">全部</n-button>

@@ -21,6 +21,7 @@ def subjects(session: Session = Depends(get_session)):
             {
                 "code": sub.code,
                 "name": sub.name,
+                "track": sub.track,
                 "modules": [
                     {"id": m.id, "code": m.code, "name": m.name} for m in mods
                 ],

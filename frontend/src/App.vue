@@ -9,6 +9,7 @@ import { bindGlobalToast, clearToken } from './api'
 import ToastBinder from './components/ToastBinder.vue'
 import AppIcon from './components/AppIcon.vue'
 import Lightbox from './components/Lightbox.vue'
+import { TRACKS, getTrack, setTrack } from './track.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,6 +19,20 @@ const daysLeft = computed(() => {
   const d = Math.ceil((EXAM_DATE - Date.now()) / 86400000)
   return d > 0 ? d : 0
 })
+
+const track = ref(getTrack())
+const trackName = computed(() => TRACKS[track.value]?.short || '考研')
+// localStorage 非响应式：路由变化触发重算（登录选择/头像切换后必变路由）
+const isGaoxiang = computed(() => {
+  void route.fullPath
+  track.value = getTrack()
+  return track.value === 'gaoxiang'
+})
+function switchTrack() {
+  const next = track.value === 'gaoxiang' ? 'kaoyan' : 'gaoxiang'
+  setTrack(next)
+  location.reload()
+}
 
 const inExam = computed(() => route.path.startsWith('/exam/'))
 const isLogin = computed(() => route.path === '/login')
@@ -90,7 +105,7 @@ function goAvatarAdmin() {
               <nav class="nav">
                 <router-link to="/">首页</router-link>
                 <router-link to="/review">复习</router-link>
-                <router-link to="/vocab">背单词</router-link>
+                <router-link v-if="!isGaoxiang" to="/vocab">背单词</router-link>
                 <router-link to="/practice">练习</router-link>
                 <router-link to="/papers">真题模考</router-link>
                 <router-link to="/wrongbook">错题本</router-link>
@@ -98,7 +113,7 @@ function goAvatarAdmin() {
                 <router-link v-if="isAdmin" to="/admin">系统管理</router-link>
               </nav>
               <div class="right">
-                <div v-if="daysLeft" class="exam-chip" :title="`距初试 ${daysLeft} 天`"
+                <div v-if="daysLeft && !isGaoxiang" class="exam-chip" :title="`距初试 ${daysLeft} 天`"
                   :aria-label="`距初试 ${daysLeft} 天`">距初试 <b>{{ daysLeft }}</b> 天</div>
                 <div v-if="isLoggedIn && username" class="username avatar-wrap">
                   <button class="avatar-btn" :aria-expanded="avatarMenuOpen" aria-label="账号菜单"
@@ -111,6 +126,9 @@ function goAvatarAdmin() {
                     <div class="av-user">
                       <span class="avatar">{{ username[0].toUpperCase() }}</span>{{ username }}
                     </div>
+                    <button class="av-item" @click="switchTrack()" title="切换考试类别">
+                      <AppIcon name="practice" :size="16" />切到{{ isGaoxiang ? '考研' : '高项' }}
+                    </button>
                     <button v-if="isAdmin" class="av-item" @click="goAvatarAdmin()">
                       <AppIcon name="ai" :size="16" />系统管理
                     </button>
@@ -132,7 +150,7 @@ function goAvatarAdmin() {
         <nav v-if="!inExam && !isLogin" class="tabbar">
           <router-link to="/"><AppIcon name="home" :size="22" />首页</router-link>
           <router-link to="/review"><AppIcon name="review" :size="22" />复习</router-link>
-          <router-link to="/vocab"><AppIcon name="vocab" :size="22" />单词</router-link>
+          <router-link v-if="!isGaoxiang" to="/vocab"><AppIcon name="vocab" :size="22" />单词</router-link>
           <router-link to="/practice"><AppIcon name="practice" :size="22" />练习</router-link>
           <router-link to="/wrongbook"><AppIcon name="wrong" :size="22" />错题</router-link>
           <router-link to="/knowledge"><AppIcon name="spark" :size="22" />知识</router-link>

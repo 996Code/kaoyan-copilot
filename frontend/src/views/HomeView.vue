@@ -5,8 +5,10 @@ import { api } from '../api'
 import AppIcon from '../components/AppIcon.vue'
 import { useMediaQuery } from '../composables/useMediaQuery'
 import { recall } from '../memory'
+import { getTrack, subjectLabel, subjectShort, subjectsForTrack } from '../track.js'
 
 const plan = ref(null)
+const isGaoxiang = computed(() => getTrack() === 'gaoxiang')
 const history = ref([])
 const trends = ref(null)
 const calendar = ref(null)
@@ -31,12 +33,11 @@ onMounted(async () => {
   }
   // 错题重刷数量（非到期口径，而是待巩固全量）与练习断点，失败均静默
   try {
-    const [gz, en2] = await Promise.all([
-      api('/api/wrongbook/stats?subject=gz199'),
-      api('/api/wrongbook/stats?subject=en2'),
-    ])
-    const sum = (d) => Object.values(d || {}).reduce((n, m) => n + (m.active || 0), 0)
-    wrongActive.value = sum(gz) + sum(en2)
+    const codes = subjectsForTrack(await api('/api/subjects')).map((x) => x.code)
+    const stats = await Promise.all(codes.map((c) => api(`/api/wrongbook/stats?subject=${c}`)))
+    wrongActive.value = stats.reduce(
+      (n, d) => n + Object.values(d || {}).reduce((m, x) => m + (x.active || 0), 0), 0
+    )
   } catch { /* 静默 */ }
   const saved = recall('pf_session', null)
   if (saved && saved.questions?.length && (saved.idx || 0) < saved.questions.length
@@ -67,13 +68,13 @@ const sortedModules = computed(() =>
       <div class="mh-num">{{ plan?.days_left ?? '—' }}<small>天</small></div>
       <div class="mh-text">
         <b>距 2027 考研初试</b>
-        <span class="mh-sub">管综目标 120 · 英二目标 55</span>
+        <span class="mh-sub">{{ isGaoxiang ? '目标 综合知识 45 分及格' : '管综目标 120 · 英二目标 55' }}</span>
       </div>
     </div>
 
     <div class="kb-head">
       <h1>今日任务</h1>
-      <span class="sub">{{ plan?.today || '' }} · 目标 管综 120 / 英二 55</span>
+      <span class="sub">{{ plan?.today || '' }} · {{ isGaoxiang ? '目标 综合知识 45 分' : '目标 管综 120 / 英二 55' }}</span>
     </div>
 
     <div v-if="error" class="muted" style="padding:20px 0">{{ error }}</div>
@@ -86,7 +87,7 @@ const sortedModules = computed(() =>
         </div>
         <div class="tv hot">{{ dueTotal }}</div>
         <div class="tl">
-          <span v-if="plan">错题 {{ plan.due.wrong_question }} · 单词 {{ plan.due.word }}</span>
+          <span v-if="plan">{{ isGaoxiang ? '错题 ' + plan.due.wrong_question : '错题 ' + plan.due.wrong_question + ' · 单词 ' + plan.due.word }}</span>
           <span v-else>&nbsp;</span>
           <span class="go">开始复习 ›</span>
         </div>
@@ -116,7 +117,7 @@ const sortedModules = computed(() =>
         </div>
       </div>
 
-      <div class="task panel" @click="$router.push('/vocab')">
+      <div v-if="!isGaoxiang" class="task panel" @click="$router.push('/vocab')">
         <div class="th">
           <div class="ic"><AppIcon name="vocab" /></div>
           <div><b>背新单词</b><span>词频排序 · 每日 {{ plan?.words?.daily_target ?? 50 }}</span></div>
@@ -146,7 +147,7 @@ const sortedModules = computed(() =>
           <div class="ic ok"><AppIcon name="exam" /></div>
           <div><b>整卷模考</b><span>限时找手感</span></div>
         </div>
-        <div class="tv" style="font-size:17px">{{ plan.mock_suggestion.year }} 年<small>{{ plan.mock_suggestion.subject_code === 'gz199' ? '管综' : '英二' }}</small></div>
+        <div class="tv" style="font-size:17px">{{ plan.mock_suggestion.year }} 年<small>{{ subjectLabel(plan.mock_suggestion.subject_code) }}</small></div>
         <div class="tl">
           <span>{{ plan.exams_today }} 场今日已考</span>
           <span class="go">查看 ›</span>
@@ -178,7 +179,7 @@ const sortedModules = computed(() =>
     </div>
 
     <!-- 模考趋势与过线预测 -->
-    <div v-if="trends && (trends.subjects.gz199.count || trends.subjects.en2.count)" style="margin-bottom: 12px" v-show="showTab('trend')">
+    <div v-if="trends && Object.values(trends.subjects || {}).some((x) => x.count)" style="margin-bottom: 12px" v-show="showTab('trend')">
       <div class="panel">
         <div class="panel-h"><b>模考成绩趋势</b></div>
         <details class="trend-method">
@@ -188,7 +189,7 @@ const sortedModules = computed(() =>
         <div class="trend-grid">
           <div v-for="(sub, code) in trends.subjects" :key="code" class="tr-col" v-show="sub.count">
             <div class="tr-head">
-              <b>{{ code === 'gz199' ? '199 管综' : '英语二' }}</b>
+              <b>{{ subjectShort(code, code) }}</b>
               <span class="muted" style="font-size:12px">{{ sub.count }} 场 · 目标 {{ sub.goal }}</span>
             </div>
             <div v-if="sub.forecast" class="tr-nums">
@@ -225,7 +226,7 @@ const sortedModules = computed(() =>
         <div class="panel-h"><b>各模块正确率</b></div>
         <table class="mods">
           <tr v-for="m in sortedModules" :key="m.module_code + m.subject_code">
-            <td class="nm">{{ m.subject_code === 'gz199' ? '管综' : '英二' }} · {{ m.module_name }}</td>
+            <td class="nm">{{ subjectLabel(m.subject_code) }} · {{ m.module_name }}</td>
             <td class="pc" :style="{ color: (m.accuracy ?? 200) < 60 ? 'var(--bad)' : (m.accuracy ?? 200) < 75 ? 'var(--warn)' : 'var(--t1)' }">
               {{ m.accuracy ?? '—' }}%
             </td>

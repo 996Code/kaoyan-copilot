@@ -52,7 +52,9 @@ def stats(subject: str, user: User = Depends(current_user), session: Session = D
         .subquery()
     )
 
-    if subject not in ("gz199", "en2"):
+    # 合法性交给 subjects 表（新考试域 gaoxiang 等自动放行），白名单不再硬编码
+    legal = session.scalar(select(Subject.id).where(Subject.code == subject))
+    if legal is None:
         raise HTTPException(status_code=400, detail="科目不合法")
 
     rows = session.execute(

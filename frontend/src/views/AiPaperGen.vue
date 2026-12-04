@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NEmpty, NProgress, NSpin, NTag, useDialog, useMessage } from 'naive-ui'
 import { api } from '../api'
+import { getTrack, subjectShort, subjectsForTrack } from '../track.js'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -34,7 +35,7 @@ async function loadWeakKps() {
 }
 watch(subject, loadWeakKps)
 const weakLabel = (k) => `${k.name} ${k.accuracy == null ? '—' : Math.round(k.accuracy * 100) + '%'}`
-const subjectName = (c) => (c === 'gz199' ? '199 管综' : '英语二')
+const subjectName = (c) => subjectShort(c, subjects.value.find((x) => x.code === c)?.name)
 const DIFF = { basic: '基础', standard: '标准', advanced: '冲刺' }
 const fmtTime = (iso) => String(iso || '').replace('T', ' ').slice(5, 16)
 
@@ -48,7 +49,8 @@ async function load() {
   loading.value = true
   try {
     const [subs, js] = await Promise.all([api('/api/subjects'), api('/api/ai-paper/jobs')])
-    subjects.value = subs
+    // AI 出卷引擎按考研真题结构命制，高项域暂不可用（隐藏科目而非报错）
+    subjects.value = getTrack() === 'gaoxiang' ? [] : subjectsForTrack(subs)
     jobs.value = js
     const running = js.find((j) => j.status === 'queued' || j.status === 'generating')
     if (running) startPolling(running.id)
@@ -137,8 +139,12 @@ onBeforeUnmount(stopPolling)
     <h2 class="page-h2" style="margin:2px 0 4px">AI 模拟卷</h2>
     <p class="muted aip-sub" style="margin:0 0 14px">LLM 按真题结构命制新卷，客观题经二次解答校验；交卷自动批改主观题</p>
 
+    <!-- 高项域：AI 出卷引擎按考研真题结构命制，暂不可用 -->
+    <div v-if="!subjects.length" class="panel" style="padding:18px 16px; margin-bottom:14px; font-size:13.5px; color:var(--t2)">
+      AI 出卷按考研真题结构命制，高项域即将支持——先用「真题模考」刷高项历年真题。
+    </div>
     <!-- 出卷设置：桌面/移动端都是 2×2 紧凑网格（科目|卷型 / 难度|定向） -->
-    <div class="gen-form panel">
+    <div v-else class="gen-form panel">
       <div class="fgroup">
         <span class="fg-label muted">科目</span>
         <div class="seg">

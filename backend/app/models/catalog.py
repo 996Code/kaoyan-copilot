@@ -7,13 +7,17 @@ from app.models.base import Base, TimestampMixin
 
 
 class Subject(Base, TimestampMixin):
-    """考试科目：199 管综 / 英语二。"""
+    """考试科目，按 track 分域：kaoyan（管综/英二）、gaoxiang（软考高项）。
+
+    track 是登录页的「考试类别」选择，决定前端科目列表、导航与看板口径。
+    """
 
     __tablename__ = "subjects"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    code: Mapped[str] = mapped_column(String(16), unique=True)  # gz199 / en2
+    code: Mapped[str] = mapped_column(String(16), unique=True)  # gz199 / en2 / gaoxiang
     name: Mapped[str] = mapped_column(String(64))
+    track: Mapped[str] = mapped_column(String(16), default="kaoyan")
 
     modules: Mapped[list["Module"]] = relationship(
         back_populates="subject", order_by="Module.sort"

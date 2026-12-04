@@ -3,7 +3,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_session
-from app.models import Paper, PaperSection, Subject
+from app.models import Paper, PaperQuestion, PaperSection, Subject
 from app.api.serialize import load_paper_payload
 
 router = APIRouter(prefix="/api/papers", tags=["papers"])
@@ -13,9 +13,10 @@ router = APIRouter(prefix="/api/papers", tags=["papers"])
 def list_papers(subject: str, session: Session = Depends(get_session)):
     # AI 生成的模拟卷走 /api/ai-paper/jobs 自己的列表，不混入真题年份选择
     rows = session.execute(
-        select(Paper, func.count(func.distinct(PaperSection.id)))
+        select(Paper, func.count(func.distinct(PaperSection.id)), func.count(func.distinct(PaperQuestion.id)))
         .join(Subject, Paper.subject_id == Subject.id)
         .outerjoin(PaperSection, PaperSection.paper_id == Paper.id)
+        .outerjoin(PaperQuestion, PaperQuestion.section_id == PaperSection.id)
         .where(Subject.code == subject, or_(Paper.source.is_(None), Paper.source != "ai"))
         .group_by(Paper.id)
         .order_by(Paper.year.desc())
@@ -27,8 +28,9 @@ def list_papers(subject: str, session: Session = Depends(get_session)):
             "name": p.name,
             "total_score": float(p.total_score) if p.total_score else None,
             "duration_minutes": p.duration_minutes,
+            "question_count": qn,
         }
-        for p, _ in rows
+        for p, _, qn in rows
     ]
 
 

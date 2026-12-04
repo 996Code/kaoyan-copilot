@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { NButton, NCard, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
+import { getTrack } from '../track.js'
 import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
@@ -15,6 +16,7 @@ const message = useMessage()
 const loading = ref(true)
 const cards = ref([])
 const idx = ref(0)
+const isGaoxiang = getTrack() === 'gaoxiang'
 const myAnswer = ref(null)
 
 /* ---------- 收藏题：复习流里也可标记重点（与练习/错题/报告同一份名单） ---------- */
@@ -210,11 +212,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <n-button size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'wrong_question' ? 'primary' : 'default'" @click="cardFilter = 'wrong_question'; load()">
           错题卡 {{ dueLeft.wrong_question }}
         </n-button>
-        <n-button size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'word' ? 'primary' : 'default'" @click="cardFilter = 'word'; load()">
+        <n-button v-if="!isGaoxiang" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'word' ? 'primary' : 'default'" @click="cardFilter = 'word'; load()">
           单词卡 {{ dueLeft.word }}
         </n-button>
         <n-button v-if="dueLeft.knowledge" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'knowledge' ? 'primary' : 'default'" @click="cardFilter = 'knowledge'; load()">
-          知识卡 {{ dueLeft.knowledge }}
+          <template v-if="!isGaoxiang">知识卡 {{ dueLeft.knowledge }}</template>
         </n-button>
       </div>
 

@@ -1,9 +1,10 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { NButton, NEmpty, NSelect, NSpin } from 'naive-ui'
+import { NButton, NEmpty, NSelect, NSpin, NTag } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
+import { subjectShort, subjectsForTrack } from '../track.js'
 import HistoryView from './HistoryView.vue'
 import AiPaperGen from './AiPaperGen.vue'
 
@@ -16,7 +17,8 @@ const route = useRoute()
 
 const loading = ref(true)
 const loadError = ref('')
-const allPapers = ref({ gz199: [], en2: [] })
+const allPapers = ref({})
+const subjectList = ref([]) // 当前考试类别下的科目（含 track 过滤）
 // 无参数进入时恢复上次科目；有参数（首页跳转）优先
 const subject = ref(props.subject || recall('papers_subject', '') || '')
 const year = ref(null)
@@ -27,21 +29,29 @@ watch(() => route.query.tab, (t) => {
   if (!props.embedded) pageTab.value = ['record', 'ai'].includes(t) ? t : 'mock'
 })
 
-const subjectName = (c) => (c === 'gz199' ? '199 管综' : '英语二')
+const subjectName = (c) => subjectShort(c, subjectList.value.find((x) => x.code === c)?.name)
 const years = computed(() => (allPapers.value[subject.value] || []).map((p) => p.year))
 const paper = computed(() =>
   (allPapers.value[subject.value] || []).find((p) => p.year === year.value) || null
+)
+// 高项等考试域一年多批次卷：选中年份渲染全部卷卡
+const yearPapers = computed(() =>
+  (allPapers.value[subject.value] || []).filter((p) => p.year === year.value)
 )
 
 async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const [gz, en] = await Promise.all([
-      api('/api/papers?subject=gz199'),
-      api('/api/papers?subject=en2'),
-    ])
-    allPapers.value = { gz199: gz, en2: en }
+    const subs = subjectsForTrack(await api('/api/subjects'))
+    subjectList.value = subs
+    const pairs = await Promise.all(subs.map((x) => api(`/api/papers?subject=${x.code}`)))
+    const map = {}
+    subs.forEach((x, i) => { map[x.code] = pairs[i] })
+    allPapers.value = map
+    if (!subject.value || !map[subject.value]) {
+      subject.value = props.subject || recall('papers_subject', '') || subs[0]?.code || ''
+    }
     if (!year.value || !years.value.includes(year.value)) {
       year.value = years.value[0] // 最新一年
     }
@@ -65,7 +75,7 @@ onMounted(async () => {
   } else if (subject.value && allPapers.value[subject.value]?.length) {
     year.value = (allPapers.value[subject.value][0] || {}).year ?? null
   } else {
-    pick('gz199')  // 默认进入管综最新年
+    pick(subjectList.value[0]?.code || 'gz199')  // 默认第一个科目最新年
   }
 })
 
@@ -90,7 +100,7 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
       <!-- 科目选择 + 年份下拉 -->
       <div class="subj-bar">
         <div class="subject-segment" role="group" aria-label="模考科目">
-        <n-button v-for="c in ['gz199', 'en2']" :key="c" size="small" :disabled="loading"
+        <n-button v-for="c in subjectList.map((x) => x.code)" :key="c" size="small" :disabled="loading"
           :aria-pressed="subject === c" :type="subject === c ? 'primary' : 'default'" @click="pick(c)">
           {{ subjectName(c) }}
         </n-button>
@@ -102,16 +112,19 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
       <div v-else-if="loadError" class="error-state" role="alert">{{ loadError }} <n-button @click="load">重试试卷加载</n-button></div>
 
       <template v-else-if="subject && paper">
-        <!-- 选中年份的试卷卡（一年一套，直接开考） -->
-        <div class="paper-hero panel">
-          <div class="ph-year">{{ paper.year }}</div>
-          <div class="ph-name">{{ paper.name }}</div>
+        <!-- 选中年份的试卷卡：考研一年一套，高项一年多批次，全部渲染 -->
+        <div v-for="hp in yearPapers" :key="hp.id" class="paper-hero panel" style="margin-bottom:12px">
+          <div class="ph-year">{{ hp.year }}</div>
+          <div class="ph-name">{{ hp.name }}</div>
           <div class="ph-meta muted">
-            {{ paper.total_score }} 分 · {{ paper.duration_minutes }} 分钟
-            · {{ subject === 'gz199' ? '数学+逻辑+写作' : '完形+阅读+翻译+写作' }}
+            {{ hp.total_score }} 分 · {{ hp.duration_minutes }} 分钟
+            · {{ hp.question_count ?? '—' }} 题
+            <n-tag v-if="hp.question_count != null && hp.total_score != null && hp.question_count < hp.total_score * 0.9"
+              size="tiny" type="warning" :bordered="false">源卷收录不全</n-tag>
+            · {{ (subjectList.find((x) => x.code === subject)?.modules || []).map((m) => m.name).join(' + ') }}
           </div>
           <n-button type="primary" size="large" style="margin-top:16px; width:100%"
-            @click="$router.push(`/exam/${paper.id}`)">
+            @click="$router.push(`/exam/${hp.id}`)">
             开始模考
           </n-button>
         </div>

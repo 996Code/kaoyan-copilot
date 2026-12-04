@@ -7,6 +7,7 @@ import QuestionItem from '../components/QuestionItem.vue'
 import AppIcon from '../components/AppIcon.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
+import { subjectLabel } from '../track.js'
 
 const props = defineProps({ paperId: { type: String, required: true } })
 const route = useRoute()
@@ -254,7 +255,7 @@ onBeforeUnmount(() => {
       <div class="exam-topbar">
         <button class="exit-btn" @click="exitExam" title="保存并退出" aria-label="保存并退出">‹</button>
         <div class="et-left">
-          <b><span class="pn-full">{{ paper.name }}</span><span class="pn-short">{{ paper.source === 'ai' ? 'AI 模拟卷' : `${paper.year} ${paper.subject_code === 'gz199' ? '管综' : '英二'}真题` }}</span></b>
+          <b><span class="pn-full">{{ paper.name }}</span><span class="pn-short">{{ paper.source === 'ai' ? 'AI 模拟卷' : `${paper.year} ${subjectLabel(paper.subject_code)}真题` }}</span></b>
           <span class="muted et-section">{{ sectionName }}</span>
         </div>
         <div class="et-right">

@@ -20,8 +20,13 @@ from app.models.user import User
 
 router = APIRouter(prefix="/api/plan", tags=["plan"])
 
-GOALS = {"gz199": 120.0, "en2": 55.0}  # 国家线目标
-FULL = {"gz199": 200.0, "en2": 100.0}
+GOALS = {"gz199": 120.0, "en2": 55.0, "gaoxiang": 45.0}  # 国家线 / 高项及格线
+FULL = {"gz199": 200.0, "en2": 100.0, "gaoxiang": 75.0}
+
+
+def _track_subject_codes(session) -> list[str]:
+    """全部考试域的科目 code（新域 gaoxiang 自动纳入看板/趋势）。"""
+    return list(session.scalars(select(Subject.code).order_by(Subject.id)).all())
 
 
 def _estimate_scores(session, user_id: int) -> dict[str, list[dict]]:
@@ -162,7 +167,7 @@ def today(user: User = Depends(current_user), session: Session = Depends(get_ses
         ).all()
     )
     suggestions = []
-    for sub_code in ("gz199", "en2"):
+    for sub_code in _track_subject_codes(session):
         papers = session.execute(
             select(Paper, Subject.code, Subject.id)
             .join(Subject, Paper.subject_id == Subject.id)
@@ -325,7 +330,7 @@ def trends(user=Depends(current_user), session: Session = Depends(get_session)):
     days_left = (date.fromisoformat(settings.exam_date) - datetime.now().astimezone().date()).days
     by_sub = _estimate_scores(session, user.id)
     out = {"days_left": days_left, "subjects": {}}
-    for code in ("gz199", "en2"):
+    for code in _track_subject_codes(session):
         series = by_sub.get(code) or []
         ests = [x["estimate"] for x in series]
         out["subjects"][code] = {

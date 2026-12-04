@@ -3,12 +3,21 @@ import { ref } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import { api, setToken } from '../api'
 import AppIcon from '../components/AppIcon.vue'
+import { TRACKS, getTrack, setTrack } from '../track.js'
 
 const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
 const mode = ref('login') // login | register
+// 考试类别：考研 / 高项（上次选择自动选中，随登录写入 cookie）
+const track = ref(getTrack())
+const trackOptions = Object.entries(TRACKS).map(([key, t]) => ({ key, ...t }))
+
+function pickTrack(key) {
+  track.value = key
+  setTrack(key)
+}
 
 async function submit() {
   if (!username.value || !password.value) return
@@ -20,9 +29,11 @@ async function submit() {
       body: { username: username.value.trim(), password: password.value },
     })
     setToken(data.token)
+    setTrack(track.value)
     localStorage.setItem('kaoyan_username', data.username)
     localStorage.setItem('kaoyan_is_admin', data.is_admin ? '1' : '0')
     location.hash = '#/'
+    location.reload() // 让导航/看板按所选类别重建
   } catch (e) {
     error.value = e.message
   } finally {
@@ -49,8 +60,19 @@ async function submit() {
     <div class="login-card">
       <div class="login-head">
         <div class="logo">考</div>
-        <h2>考研助手</h2>
+        <h2>备考助手</h2>
       </div>
+
+      <!-- 考试类别：考研 / 高项，随登录存 cookie，下次自动选中 -->
+      <label class="field-label">考试类别</label>
+      <div class="track-cards" role="radiogroup" aria-label="考试类别">
+        <button v-for="t in trackOptions" :key="t.key" type="button" class="track-card"
+          :class="{ on: track === t.key }" :aria-pressed="track === t.key" @click="pickTrack(t.key)">
+          <b>{{ t.name }}</b>
+          <span>{{ t.desc }}</span>
+        </button>
+      </div>
+
       <label class="field-label" for="login-username">用户名</label>
       <n-input v-model:value="username" :input-props="{ id: 'login-username', autocomplete: 'username' }" placeholder="用户名" size="large" @keyup.enter="submit" />
       <label class="field-label" for="login-password">密码</label>
@@ -73,6 +95,13 @@ async function submit() {
 </template>
 
 <style scoped>
+.track-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.track-card { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--card); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
+.track-card b { font-size: 14px; color: var(--t1); }
+.track-card span { font-size: 11.5px; color: var(--t3); }
+.track-card.on { border-color: var(--blue); background: var(--blue-bg); }
+.track-card.on b { color: var(--blue-deep); }
 .login-wrap {
   min-height: 100vh; display: flex; align-items: center; justify-content: center; gap: 72px;
   background: var(--bg);
@@ -104,7 +133,14 @@ h2 { margin: 4px 0; }
 
 @media (max-width: 860px) {
   /* 移动端：登录卡在上首屏直达，品牌介绍收为页脚 */
-  .login-wrap { min-height: 100dvh; flex-direction: column; gap: 24px; padding: 24px 16px; justify-content: flex-start; }
+  .track-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.track-card { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--card); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
+.track-card b { font-size: 14px; color: var(--t1); }
+.track-card span { font-size: 11.5px; color: var(--t3); }
+.track-card.on { border-color: var(--blue); background: var(--blue-bg); }
+.track-card.on b { color: var(--blue-deep); }
+.login-wrap { min-height: 100dvh; flex-direction: column; gap: 24px; padding: 24px 16px; justify-content: flex-start; }
   .login-card { order: 0; padding: 24px; width: min(380px, 100%); border-radius: 8px; box-shadow: none; }
   .login-left { order: 1; max-width: 380px; text-align: center; }
   .big-num, .features, .slogan h1 { display: none; }

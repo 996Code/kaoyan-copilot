@@ -101,6 +101,9 @@ def ensure_schema() -> None:
         conn.execute(text(
             "ALTER TABLE questions ADD COLUMN IF NOT EXISTS structured_analysis JSONB"
         ))
+        conn.execute(text(
+            "ALTER TABLE subjects ADD COLUMN IF NOT EXISTS track VARCHAR(16) NOT NULL DEFAULT 'kaoyan'"
+        ))
 
 
 def seed_knowledge_points() -> None:

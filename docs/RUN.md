@@ -106,6 +106,7 @@ cd backend
 .venv/bin/python -I scripts/import_english2.py      # 英二 17 套（增量单套：传参如 2026-2）
 .venv/bin/python -I scripts/import_guanzong.py      # 管综 18 套
 .venv/bin/python -I scripts/import_vocab.py         # 词汇 5530
+.venv/bin/python -I scripts/import_gaoxiang.py      # 软考高项（ruankao 题库→18 真题卷/3686 选择/445 案例/64 论文/129 考点；--reset 重导）
 .venv/bin/python -I scripts/apply_answer_verdict.py # 答案裁决修正（26 处）
 .venv/bin/python -I scripts/verify_data.py          # 数据对账校验
 .venv/bin/python -I scripts/crosscheck_gz_answers.py# 管综答案交叉校验

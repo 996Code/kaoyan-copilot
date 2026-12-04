@@ -1,0 +1,353 @@
+"""软考高项（信息系统项目管理师）题库导入：ruankao 开源题库 → 本平台数据模型。
+
+数据源：data/raw/ruankao/data/banks/itpm.json（awesome-ruankao 真题与章节题，
+仅个人学习用途，原始仓库 data 目录不入 git）。
+
+落地：
+  - subjects: gaoxiang（track='gaoxiang'，幂等 upsert；既有 gz199/en2 标 track='kaoyan'）
+  - modules:  章节练习的教程章（中文）+ 案例分析 + 论文写作
+  - knowledge_points: knowledge 全路径去重（挂到首段匹配的模块）
+  - papers: 真题期次 × 1（综合知识卷，75 题/150 分钟），paper_questions 按题号排序
+  - questions: 综合知识单选（真题+章节）、案例子题（essay，参考答案入 answer）、论文（essay，写作要点入 answer）
+
+用法（backend 目录）：.venv/bin/python -I scripts/import_gaoxiang.py [--reset]
+幂等：按 source_note='ruankao:'+原始id 查重，重复导入跳过；--reset 只删高项域数据后重导。
+"""
+
+import argparse
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy import select  # noqa: E402
+
+from app.core.db import SessionLocal  # noqa: E402
+from app.models import (  # noqa: E402
+    KnowledgePoint, Module, Paper, PaperQuestion, PaperSection, Question,
+    QuestionGroup, Subject, question_knowledge_point,
+)
+
+BANK = Path(__file__).resolve().parents[2] / "data/raw/ruankao/data/banks/itpm.json"
+SUBJECT_CODE = "gaoxiang"
+SUBJECT_NAME = "信息系统项目管理师"
+GENERIC_CHAPTERS = {"历年真题", "模拟密卷"}  # 非教程章，真题/模拟卷的 module 占位
+TERM_YEAR = re.compile(r"(\d{4})年")
+FIXED_MODULES = [("case", "案例分析"), ("essay", "论文写作"), ("real", "历年真题")]
+
+
+def norm_chapter(module: str) -> str:
+    """module 全路径 → 一级教程章名；卷名（年份/《》/历年真题/模拟密卷）与英文 id 返回空（归真题池）。"""
+    first = (module or "").split(" / ")[0].strip()
+    if (
+        not first
+        or first in GENERIC_CHAPTERS
+        or TERM_YEAR.match(first)
+        or first.startswith("《")
+        or not re.search(r"[\u4e00-\u9fff]", first)
+    ):
+        return ""
+    return first
+
+
+def year_of(term: str) -> int:
+    m = TERM_YEAR.search(term or "")
+    return int(m.group(1)) if m else 0
+
+
+def ensure_subject(session) -> Subject:
+    sub = session.scalar(select(Subject).where(Subject.code == SUBJECT_CODE))
+    if sub is None:
+        sub = Subject(code=SUBJECT_CODE, name=SUBJECT_NAME, track="gaoxiang")
+        session.add(sub)
+        session.flush()
+    else:
+        sub.track = "gaoxiang"
+    return sub
+
+
+def ensure_module(session, subject, code, name, sort):
+    mod = session.scalar(
+        select(Module).where(Module.subject_id == subject.id, Module.code == code)
+    )
+    if mod is None:
+        mod = Module(subject_id=subject.id, code=code, name=name, sort=sort)
+        session.add(mod)
+        session.flush()
+    return mod
+
+
+def find_question(session, source_id: str):
+    return session.scalar(
+        select(Question).where(Question.source_note == source_id)
+    )
+
+
+def upsert_kp(session, module, name: str, sort: int):
+    kp = session.scalar(
+        select(KnowledgePoint).where(
+            KnowledgePoint.module_id == module.id, KnowledgePoint.name == name
+        )
+    )
+    if kp is None:
+        kp = KnowledgePoint(
+            module_id=module.id,
+            code=f"gx_kp_{abs(hash(name)) % 10**8:08d}",
+            name=name[:128],
+            sort=sort,
+        )
+        session.add(kp)
+        session.flush()
+    return kp
+
+
+def main(reset: bool) -> None:
+    bank = json_load()
+    choices, cases, essays = bank["choices"], bank["cases"], bank["essays"]
+
+    with SessionLocal() as session:
+        subject = ensure_subject(session)
+        session.flush()
+
+        if reset:
+            # 只清高项域：题（source_note 前缀 ruankao:）相关引用
+            old_ids = session.scalars(
+                select(Question.id).where(Question.source_note.like("ruankao:%"))
+            ).all()
+            gx_group_ids = session.scalars(
+                select(QuestionGroup.id).join(
+                    Module, QuestionGroup.module_id == Module.id
+                ).join(Subject, Module.subject_id == Subject.id).where(
+                    Subject.code == SUBJECT_CODE,
+                    QuestionGroup.extra["gtype"].astext == "case",
+                )
+            ).all()
+            if old_ids:
+                session.execute(
+                    question_knowledge_point.delete().where(
+                        question_knowledge_point.c.question_id.in_(old_ids)
+                    )
+                )
+                session.execute(
+                    PaperQuestion.__table__.delete().where(
+                        PaperQuestion.question_id.in_(old_ids)
+                    )
+                )
+                session.query(Question).filter(Question.id.in_(old_ids)).delete(
+                    synchronize_session=False
+                )
+            # 案例组每次导入重建，旧组必须清（否则残留无子题孤儿组）
+            if gx_group_ids:
+                session.query(QuestionGroup).filter(
+                    QuestionGroup.id.in_(gx_group_ids)
+                ).delete(synchronize_session=False)
+            # 先删 sections（有 FK），再删卷
+            from app.models import PaperSection  # noqa
+            old_paper_ids = session.scalars(
+                select(Paper.id).where(Paper.source == "ruankao")
+            ).all()
+            if old_paper_ids:
+                session.execute(
+                    PaperSection.__table__.delete().where(
+                        PaperSection.paper_id.in_(old_paper_ids)
+                    )
+                )
+                session.query(Paper).filter(Paper.id.in_(old_paper_ids)).delete(
+                    synchronize_session=False
+                )
+            session.flush()
+            print(f"已清高项旧题 {len(old_ids)} 道")
+
+        # ---- 模块：教程章（章节题第一段） + 案例/论文固定模块 ----
+        chapters = []
+        seen = set()
+        for q in choices:
+            ch_name = norm_chapter(q.get("module"))
+            if ch_name and ch_name not in seen:
+                seen.add(ch_name)
+                chapters.append(ch_name)
+        mods = {}
+        sort = 10
+        for idx, name in enumerate(chapters, 1):
+            mods[name] = ensure_module(session, subject, f"gx_c{idx:02d}", name, sort)
+            sort += 10
+        for code, name in FIXED_MODULES:
+            mods[name] = ensure_module(session, subject, f"gx_{code}", name, sort)
+            sort += 10
+        session.flush()
+        print(f"模块 {len(mods)} 个：{list(mods)}")
+
+        # ---- 考点：knowledge 全路径去重，挂到首段匹配模块 ----
+        kp_names, kp_seen = [], set()
+        for q in choices:
+            k = (q.get("knowledge") or "").strip()
+            if not k or k in kp_seen or TERM_YEAR.match(k.split(" / ")[0]):
+                continue
+            # 占位考点（首段=历年真题/模拟密卷/卷名）不建考点，真题题挂到具体考点才有意义
+            first_seg = k.split(" / ")[0].strip()
+            if first_seg in GENERIC_CHAPTERS or first_seg.startswith("《") or not re.search(r"[\u4e00-\u9fff]", first_seg):
+                continue
+            kp_seen.add(k)
+            kp_names.append(k)
+        kp_rows = {}
+        for i, name in enumerate(sorted(kp_names), 1):
+            chapter = name.split(" / ")[0].strip()
+            mod = mods.get(chapter) or mods["历年真题"]
+            kp_rows[name] = upsert_kp(session, mod, name, i)
+        session.flush()
+        print(f"考点 {len(kp_rows)} 个")
+
+        # ---- 综合知识选择题 ----
+        created = skipped = 0
+        qid_by_src = {}
+        for q in choices:
+            src = f"ruankao:{q['id']}"
+            if find_question(session, src):
+                skipped += 1
+                continue
+            chapter = norm_chapter(q.get("module"))
+            mod = mods.get(chapter) or mods["历年真题"]
+            opts = q.get("options") or {}
+            options = [{"key": k, "text": str(v)} for k, v in sorted(opts.items())]
+            row = Question(
+                module_id=mod.id,
+                qtype="single_choice",
+                number=q.get("questionNo"),
+                stem=q.get("stem") or "",
+                options=options,
+                answer=q.get("answer"),
+                analysis=(q.get("analysis") or None) or None,
+                year=year_of(q.get("term")) or None,
+                score=1.0,
+                source_note=src,
+                raw={"term": q.get("term"), "module": q.get("module"),
+                     "source_file": q.get("sourceFile"), "answer_source": q.get("answerSource"),
+                     "source_type": q.get("sourceType")},
+            )
+            session.add(row)
+            session.flush()
+            qid_by_src[src] = row.id
+            kq = (q.get("knowledge") or "").strip()
+            kq_first = kq.split(" / ")[0].strip()
+            kp = kp_rows.get(kq) if kq and kq_first not in GENERIC_CHAPTERS and not kq_first.startswith("《") else None
+            if kp is not None:
+                session.execute(
+                    question_knowledge_point.insert().values(
+                        question_id=row.id, knowledge_point_id=kp.id
+                    )
+                )
+            created += 1
+        session.commit()
+        print(f"综合知识题：新建 {created} · 跳过 {skipped}")
+
+        # ---- 真题卷（papers，按期次） ----
+        by_term = defaultdict(list)
+        for q in choices:
+            if q.get("sourceType") == "real":
+                by_term[q["term"]].append(q)
+        papers = 0
+        for term in sorted(by_term):
+            if session.scalar(select(Paper).where(Paper.source == "ruankao", Paper.name == f"{term} 综合知识")):
+                continue
+            qs = sorted(by_term[term], key=lambda x: x.get("questionNo") or 0)
+            paper = Paper(
+                name=f"{term} 综合知识",
+                year=year_of(term),
+                subject_id=subject.id,
+                duration_minutes=150,
+                total_score=75,
+                source="ruankao",
+            )
+            session.add(paper)
+            session.flush()
+            section = PaperSection(
+                paper_id=paper.id, module_id=mods["历年真题"].id,
+                name="综合知识", sort=1,
+                instructions="单项选择题，每题 1 分。从 A/B/C/D 中选择最恰当的一项。",
+            )
+            session.add(section)
+            session.flush()
+            for sort_i, q in enumerate(qs):
+                qid = qid_by_src.get(f"ruankao:{q['id']}") or find_question(session, f"ruankao:{q['id']}").id
+                session.add(PaperQuestion(
+                    question_id=qid, section_id=section.id,
+                    sort=sort_i, group_id=None,
+                ))
+            papers += 1
+        session.commit()
+        print(f"真题卷：新建 {papers} 套")
+
+        # ---- 案例题（group=背景材料，子题=essay 带参考答案） ----
+        case_mod = mods["案例分析"]
+        case_n = case_skip = 0
+        for c in cases:
+            group = QuestionGroup(
+                module_id=case_mod.id,
+                year=year_of(c.get("term")),
+                title=f"{c.get('term', '')} {c.get('title', '')}".strip()[:120],
+                material=(c.get("description") or "") or None,
+                extra={"gtype": "case", "ruankao_module": c.get("module")},
+            )
+            session.add(group)
+            session.flush()
+            subs = c.get("subQuestions") or []
+            per_score = round((75 / max(len(subs), 1)) * 10) / 10
+            for si, subq in enumerate(subs, 1):
+                src = f"ruankao:{c['id']}-q{si}"
+                if find_question(session, src):
+                    case_skip += 1
+                    continue
+                session.add(Question(
+                    module_id=case_mod.id,
+                    group_id=group.id,
+                    qtype="essay",
+                    number=si,
+                    stem=f"{subq.get('question_label', '')}\n{subq.get('prompt', '')}".strip(),
+                    answer=(subq.get("reference_answer") or "") or None,
+                    year=year_of(c.get("term")) or None,
+                    score=per_score,
+                    source_note=src,
+                    raw={"term": c.get("term"), "case_title": c.get("title"),
+                         "source_file": c.get("sourceFile")},
+                ))
+                case_n += 1
+        session.commit()
+        print(f"案例子题：新建 {case_n} · 跳过 {case_skip}")
+
+        # ---- 论文题（写作要点=参考答案） ----
+        essay_mod = mods["论文写作"]
+        essay_n = essay_skip = 0
+        for e in essays:
+            src = f"ruankao:{e['id']}"
+            if find_question(session, src):
+                essay_skip += 1
+                continue
+            session.add(Question(
+                module_id=essay_mod.id,
+                qtype="essay",
+                number=None,
+                stem=f"{e.get('title', '')}\n\n{e.get('prompt', '')}".strip(),
+                answer=(e.get("writingPoints") or "") or None,
+                year=year_of(e.get("term")) or None,
+                score=75,
+                source_note=src,
+                raw={"term": e.get("term"), "source_file": e.get("sourceFile"),
+                     "answer_source": e.get("answerSource")},
+            ))
+            essay_n += 1
+        session.commit()
+        print(f"论文题：新建 {essay_n} · 跳过 {essay_skip}")
+        print("高项导入完成 ✅")
+
+
+def json_load():
+    import json
+    return json.loads(BANK.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--reset", action="store_true", help="先删高项域旧数据再重导")
+    main(ap.parse_args().reset)

@@ -6,6 +6,7 @@ import {
 } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
+import { getTrack, subjectsForTrack } from '../track.js'
 import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
@@ -33,20 +34,27 @@ watch(() => route.query.tab, (t) => {
 })
 
 const subjects = ref([])
-const subject = ref('gz199')
-const moduleCode = ref('math')
+const subject = ref('')  // 载入科目后取当前类别第一个
+const moduleCode = ref('')
 const year = ref(null)
 const count = ref(10)
 
 // 题型专项包（海绵刷题营思路：按题型集中突破）
-const PACKS = [
+// 考研专项包；高项等新域从科目模块动态生成章节包
+const KAOKAO_PACKS = [
   { label: '条充专项', subject: 'gz199', module: 'math', min: 16, max: 25 },
   { label: '数学求解', subject: 'gz199', module: 'math', min: 1, max: 15 },
   { label: '逻辑推理', subject: 'gz199', module: 'logic' },
   { label: '英二完形', subject: 'en2', module: 'cloze' },
   { label: '英二阅读', subject: 'en2', module: 'reading' },
-  { label: '收藏题', favorite: true },
 ]
+const isGaoxiang = computed(() => getTrack() === 'gaoxiang')
+const PACKS = computed(() => {
+  const base = isGaoxiang.value
+    ? (subjects.value[0]?.modules || []).slice(0, 6).map((m) => ({ label: m.name, subject: subjects.value[0]?.code, module: m.code }))
+    : KAOKAO_PACKS
+  return [...base, { label: '收藏题', favorite: true }]
+})
 const activePack = ref(null)
 const favoriteOnly = ref(false)
 function packActive(pk) {
@@ -144,10 +152,10 @@ const moduleOptions = computed(() => {
   return (sub?.modules || []).map((m) => ({ label: m.name, value: m.code }))
 })
 const yearOptions = computed(() => {
-  const base = subject.value === 'gz199' ? 2009 : 2010
-  const end = subject.value === 'gz199' ? 2026 : 2025
+  // 通用范围：各考试域年份跨度不同，放宽到 2008-当年
+  const end = new Date().getFullYear()
   const opts = [{ label: '全部年份（随机）', value: null }]
-  for (let y = end; y >= base; y--) opts.push({ label: `${y} 年`, value: y })
+  for (let y = end; y >= 2008; y--) opts.push({ label: `${y} 年`, value: y })
   return opts
 })
 
@@ -306,7 +314,7 @@ function onKey(e) {
 async function loadSubjects() {
   subjectsError.value = ''
   try {
-  subjects.value = await api('/api/subjects')
+  subjects.value = subjectsForTrack(await api('/api/subjects'))
   // 支持看板跳转预选：/practice?subject=gz199&module=math
   const qs = new URLSearchParams((location.hash.split('?')[1] || ''))
   const qsSubject = qs.get('subject')
