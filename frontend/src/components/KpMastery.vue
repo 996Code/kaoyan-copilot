@@ -108,6 +108,7 @@ onMounted(init)
 
     <!-- 考点讲解弹层 -->
     <n-modal :show="!!kpView" preset="card" style="max-width:640px"
+      content-style="max-height:70dvh; overflow-y:auto; background:#fff;"
       :title="kpView ? prettyKp(kpView.name) : ''" @update:show="(v) => { if (!v) kpView = null }">
       <div v-if="kpView" class="kp-view">
         <div v-if="kpView.desc" class="rich" v-html="renderRich(kpView.desc)"></div>
