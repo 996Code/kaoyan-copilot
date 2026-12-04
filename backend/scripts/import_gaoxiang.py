@@ -35,7 +35,7 @@ SUBJECT_CODE = "gaoxiang"
 SUBJECT_NAME = "信息系统项目管理师"
 GENERIC_CHAPTERS = {"历年真题", "模拟密卷"}  # 非教程章，真题/模拟卷的 module 占位
 TERM_YEAR = re.compile(r"(\d{4})年")
-FIXED_MODULES = [("case", "案例分析"), ("essay", "论文写作"), ("real", "历年真题")]
+FIXED_MODULES = [("case", "案例分析"), ("essay", "论文写作"), ("real", "历年真题"), ("mock", "模拟密卷")]
 
 
 def norm_chapter(module: str) -> str:
@@ -176,6 +176,40 @@ def main(reset: bool) -> None:
         for code, name in FIXED_MODULES:
             mods[name] = ensure_module(session, subject, f"gx_{code}", name, sort)
             sort += 10
+        # 清孤儿/脏模块：本科目下没有题挂靠、也不在本次集合中的（历史残留）
+        keep_ids = {m.id for m in mods.values()}
+        from app.models import Question as _Q
+        for m in session.scalars(
+            select(Module).where(Module.subject_id == subject.id)
+        ).all():
+            if m.id in keep_ids:
+                continue
+            has_q = session.scalar(select(_Q.id).where(_Q.module_id == m.id).limit(1))
+            if has_q is None:
+                session.execute(
+                    question_knowledge_point.delete().where(
+                        question_knowledge_point.c.knowledge_point_id.in_(
+                            select(KnowledgePoint.id).where(KnowledgePoint.module_id == m.id)
+                        )
+                    )
+                )
+                session.query(KnowledgePoint).filter(KnowledgePoint.module_id == m.id).delete(
+                    synchronize_session=False
+                )
+                session.query(Module).filter(Module.id == m.id).delete(synchronize_session=False)
+            else:
+                # 有题的脏模块（如旧版误挂的模拟卷名章）：题迁移到正确池后删除
+                target = mods.get("模拟密卷") if m.name.startswith("《") else mods["历年真题"]
+                session.execute(
+                    _Q.__table__.update().where(_Q.module_id == m.id).values(module_id=target.id)
+                )
+                session.execute(
+                    KnowledgePoint.__table__.update().where(
+                        KnowledgePoint.module_id == m.id
+                    ).values(module_id=target.id)
+                )
+                session.query(Module).filter(Module.id == m.id).delete(synchronize_session=False)
+
         session.flush()
         print(f"模块 {len(mods)} 个：{list(mods)}")
 
@@ -207,8 +241,9 @@ def main(reset: bool) -> None:
             if find_question(session, src):
                 skipped += 1
                 continue
+            first_seg = (q.get("module") or "").split(" / ")[0].strip()
             chapter = norm_chapter(q.get("module"))
-            mod = mods.get(chapter) or mods["历年真题"]
+            mod = mods.get(chapter) or mods.get(first_seg) or mods["历年真题"]
             opts = q.get("options") or {}
             options = [{"key": k, "text": str(v)} for k, v in sorted(opts.items())]
             row = Question(
