@@ -26,6 +26,7 @@ def question_dict(q: Question, include_answer: bool = False) -> dict:
     if include_answer:
         d["answer"] = q.answer
         d["analysis"] = q.analysis
+        d["structured"] = q.structured_analysis
     return d
 
 

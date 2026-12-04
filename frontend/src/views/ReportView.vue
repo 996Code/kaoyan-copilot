@@ -27,6 +27,22 @@ function analysisOpen(id) {
   return v === undefined ? isDesktop : v
 }
 const gradeResults = reactive({}) // qid -> {loading, data, error}
+
+/* ---------- 收藏题：报告页也可顺手标记重点 ---------- */
+const favSet = ref(new Set())
+async function loadFavorites() {
+  try { favSet.value = new Set(await api('/api/favorites')) } catch { /* 静默 */ }
+}
+async function toggleFav() {
+  const q = currentItem.value?.q
+  if (!q) return
+  try {
+    const r = await api(`/api/favorites/${q.id}`, { method: 'POST' })
+    const next = new Set(favSet.value)
+    if (r.favorited) next.add(q.id); else next.delete(q.id)
+    favSet.value = next
+  } catch { /* 静默：增强功能不打断复习流 */ }
+}
 const idx = ref(0)
 const showNav = ref(false)
 const currentItem = computed(() => filtered.value[idx.value] || null)
@@ -128,6 +144,7 @@ async function boot() {
 }
 
 onMounted(boot)
+onMounted(loadFavorites)
 
 // 路由参数变化（同组件复用，如从 /report/13 切到 /report/7）：停掉旧的批改轮询、
 // 清空状态后重新载入，否则会继续显示上一份报告（onMounted 只跑一次）。
@@ -341,7 +358,8 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
           <div class="rf-q">
             <QuestionItem :q="currentItem.q" :model-value="answers[String(currentItem.q.id)]" mode="review"
               :result="{ your_answer: results[String(currentItem.q.id)]?.your_answer, correct_answer: currentItem.q.answer }"
-              :shared-options="currentItem.group?.options" />
+              :shared-options="currentItem.group?.options" show-fav :favorited="favSet.has(currentItem.q.id)"
+              :structured="currentItem.q.structured" @toggle-fav="toggleFav" />
           </div>
         </div>
         <template v-else>
@@ -349,7 +367,8 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
 
         <QuestionItem :q="currentItem.q" :model-value="answers[String(currentItem.q.id)]" mode="review"
           :result="{ your_answer: results[String(currentItem.q.id)]?.your_answer, correct_answer: currentItem.q.answer }"
-          :shared-options="currentItem.group?.options" />
+          :shared-options="currentItem.group?.options" show-fav :favorited="favSet.has(currentItem.q.id)"
+          :structured="currentItem.q.structured" @toggle-fav="toggleFav" />
         </template>
 
         <div class="verdict">

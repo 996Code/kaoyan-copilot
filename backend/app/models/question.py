@@ -61,6 +61,8 @@ class Question(Base, TimestampMixin):
     # "A" / ["A","C"] / 参考译文 / 范文文本
     answer: Mapped[Optional[Any]] = mapped_column(JSONB, nullable=True)
     analysis: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # 离线预生成的结构化解析：{core: 核心考点, trap: 易错点, options: {A: 逐项点评}}
+    structured_analysis: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     score: Mapped[Optional[float]] = mapped_column(Numeric(5, 1), nullable=True)
     difficulty: Mapped[Optional[int]] = mapped_column(nullable=True)  # 1-5，后续评估
     year: Mapped[Optional[int]] = mapped_column(nullable=True)

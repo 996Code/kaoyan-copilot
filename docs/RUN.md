@@ -111,6 +111,7 @@ cd backend
 .venv/bin/python -I scripts/crosscheck_gz_answers.py# 管综答案交叉校验
 .venv/bin/python -I scripts/fix_en2_2026_dup.py     # 清理历史重复导入的英二题目（幂等）
 .venv/bin/python -I scripts/migrate_timezone.py     # 库会话时区设为 Asia/Shanghai（新环境必跑）
+.venv/bin/python -I scripts/backfill_structured_analysis.py --limit 200   # 离线预生成结构化解析（核心考点/易错点/选项逐项），幂等可续跑，只处理缺失题；全量约 1889 题建议 nohup 挂后台分批跑
 ```
 
 注意：`reset_tables.py` 后需按顺序重跑全部导入；日常只跑 `verify_data.py` 即可。

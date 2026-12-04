@@ -42,3 +42,12 @@ class AiCache(Base, TimestampMixin):
     response_json: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (UniqueConstraint("question_id", "kind", "context_hash"),)
+
+
+class FavoriteQuestion(Base, TimestampMixin):
+    """收藏题：用户手动标记的重点题，跨练习/错题/报告复用。"""
+
+    __tablename__ = "favorite_questions"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id"), primary_key=True)

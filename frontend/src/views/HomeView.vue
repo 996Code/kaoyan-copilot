@@ -4,6 +4,7 @@ import { NButton, NCard, NEmpty, NTag } from 'naive-ui'
 import { api } from '../api'
 import AppIcon from '../components/AppIcon.vue'
 import { useMediaQuery } from '../composables/useMediaQuery'
+import { recall } from '../memory'
 
 const plan = ref(null)
 const history = ref([])
@@ -15,6 +16,9 @@ const hasTrends = computed(() => Object.values(trends.value?.subjects || {}).som
 const showTab = (name) => !isMobile.value || dataTab.value === name
 const error = ref('')
 
+const wrongActive = ref(null) // 待巩固错题总数（两科合计）
+const resumeInfo = ref(null) // 练习断点（未做完的会话）
+
 onMounted(async () => {
   try {
     plan.value = await api('/api/plan/today')
@@ -24,6 +28,20 @@ onMounted(async () => {
     calendar.value = await api('/api/plan/calendar')
   } catch (e) {
     error.value = e.message
+  }
+  // 错题重刷数量（非到期口径，而是待巩固全量）与练习断点，失败均静默
+  try {
+    const [gz, en2] = await Promise.all([
+      api('/api/wrongbook/stats?subject=gz199'),
+      api('/api/wrongbook/stats?subject=en2'),
+    ])
+    const sum = (d) => Object.values(d || {}).reduce((n, m) => n + (m.active || 0), 0)
+    wrongActive.value = sum(gz) + sum(en2)
+  } catch { /* 静默 */ }
+  const saved = recall('pf_session', null)
+  if (saved && saved.questions?.length && (saved.idx || 0) < saved.questions.length
+      && Date.now() - (saved.savedAt || 0) < 7 * 24 * 3600 * 1000) {
+    resumeInfo.value = saved
   }
 })
 
@@ -64,13 +82,37 @@ const sortedModules = computed(() =>
       <div class="task panel" @click="$router.push('/review')">
         <div class="th">
           <div class="ic"><AppIcon name="review" /></div>
-          <div><b>复习到期</b><span>FSRS 记忆调度</span></div>
+          <div><b>复习到期</b><span>先错题后单词</span></div>
         </div>
         <div class="tv hot">{{ dueTotal }}</div>
         <div class="tl">
           <span v-if="plan">错题 {{ plan.due.wrong_question }} · 单词 {{ plan.due.word }}</span>
           <span v-else>&nbsp;</span>
-          <span class="go">去复习 ›</span>
+          <span class="go">开始复习 ›</span>
+        </div>
+      </div>
+
+      <div class="task panel" @click="$router.push('/wrongbook')">
+        <div class="th">
+          <div class="ic warn"><AppIcon name="wrong" /></div>
+          <div><b>错题重刷</b><span>只看待巩固</span></div>
+        </div>
+        <div class="tv" style="color:var(--warn)">{{ wrongActive ?? '—' }}</div>
+        <div class="tl">
+          <span>刷对自动推迟重现</span>
+          <span class="go">去刷题 ›</span>
+        </div>
+      </div>
+
+      <div v-if="resumeInfo" class="task panel" @click="$router.push('/practice')">
+        <div class="th">
+          <div class="ic"><AppIcon name="practice" /></div>
+          <div><b>继续练习</b><span>{{ resumeInfo.label }}</span></div>
+        </div>
+        <div class="tv" style="font-size:17px">第 {{ resumeInfo.idx + 1 }}<small>/{{ resumeInfo.questions.length }} 题</small></div>
+        <div class="tl">
+          <span>已答 {{ resumeInfo.stats?.done || 0 }} 题</span>
+          <span class="go">接着练 ›</span>
         </div>
       </div>
 
@@ -81,7 +123,7 @@ const sortedModules = computed(() =>
         </div>
         <div class="tv">{{ plan?.words?.remaining_today ?? '—' }}<small>个待背</small></div>
         <div class="tl">
-          <span>已学 {{ plan?.words?.learned_total ?? 0 }}/{{ plan?.words?.total ?? 5530 }}（{{ wordPercent }}%）</span>
+          <span>今天背完就收工 · 词频序优先</span>
           <span class="go">去背词 ›</span>
         </div>
         <div class="track"><i :style="{ width: wordPercent + '%' }"></i></div>

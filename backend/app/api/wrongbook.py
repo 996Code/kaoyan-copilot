@@ -108,6 +108,7 @@ def list_wrong(
                     "options": q.options,
                     "answer": q.answer if q.qtype == "single_choice" else None,
                     "analysis": q.analysis,
+                    "structured": q.structured_analysis,
                     "disputed": bool((q.raw or {}).get("answer_disputed")),
                     "kps": kps_by_q.get(q.id, []),
                     "group_title": q.group.title if q.group else None,

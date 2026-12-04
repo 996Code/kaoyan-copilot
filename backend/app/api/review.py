@@ -39,7 +39,7 @@ def _card_payload(session: Session, row: ReviewCard) -> dict:
             "question": {
                 "id": q.id, "number": q.number, "year": q.year, "qtype": q.qtype,
                 "stem": q.stem, "options": q.options,
-                "analysis": q.analysis, "disputed": bool((q.raw or {}).get("answer_disputed")),
+                "analysis": q.analysis, "structured": q.structured_analysis, "disputed": bool((q.raw or {}).get("answer_disputed")),
                 "group_title": q.group.title if q.group else None,
                 "group_material": q.group.material if q.group else None,
                 "group_options": q.group.options if q.group else None,
@@ -191,5 +191,6 @@ def answer_question(
         "correct": correct,
         "correct_answer": q.answer,
         "analysis": q.analysis,
+        "structured": q.structured_analysis,
         "new_due": row.due,
     }

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import current_user
 from app.core.db import get_session
-from app.models import AnswerRecord, Module, Question, Subject
+from app.models import AnswerRecord, FavoriteQuestion, Module, Question, Subject
 from app.models.user import User
 
 router = APIRouter(prefix="/api/practice", tags=["practice"])
@@ -15,28 +15,38 @@ router = APIRouter(prefix="/api/practice", tags=["practice"])
 
 @router.get("/questions")
 def questions(
-    subject: str,
-    module: str,
+    subject: str | None = None,
+    module: str | None = None,
     year: int | None = None,
     min_number: int | None = None,
     max_number: int | None = None,
+    favorite: bool = False,
     limit: int = 20,
     random: bool = True,
+    user: User = Depends(current_user),
     session: Session = Depends(get_session),
 ):
-    mod = session.scalar(
-        select(Module)
-        .join(Subject, Module.subject_id == Subject.id)
-        .where(Subject.code == subject, Module.code == module)
-    )
-    if mod is None:
-        raise HTTPException(status_code=404, detail="模块不存在")
-
     stmt = select(Question).where(
-        Question.module_id == mod.id,
         # 专项练习只抽真题入库的题，AI 生成卷的题走模考（保持题库纯净）
         or_(Question.source_note.is_(None), Question.source_note != "AI 生成"),
     )
+    if favorite:
+        # 收藏题模式：只从用户收藏名单里抽（模块/年份条件仍可叠加）
+        fav_ids = select(FavoriteQuestion.question_id).where(
+            FavoriteQuestion.user_id == user.id
+        )
+        stmt = stmt.where(Question.id.in_(fav_ids))
+    if subject and module:
+        mod = session.scalar(
+            select(Module)
+            .join(Subject, Module.subject_id == Subject.id)
+            .where(Subject.code == subject, Module.code == module)
+        )
+        if mod is None:
+            raise HTTPException(status_code=404, detail="模块不存在")
+        stmt = stmt.where(Question.module_id == mod.id)
+    if not favorite and not (subject and module):
+        raise HTTPException(status_code=400, detail="请指定科目模块或收藏筛选")
     if year:
         stmt = stmt.where(Question.year == year)
     if min_number is not None:
@@ -119,5 +129,7 @@ def check(body: CheckIn, user: User = Depends(current_user), session: Session = 
         "correct": correct,  # None = 主观题无法自动判定
         "correct_answer": q.answer if q.qtype == "single_choice" else None,
         "analysis": q.analysis,
+        "structured": q.structured_analysis,
+        "kps": [kp.name for kp in q.knowledge_points] if q.knowledge_points else [],
         "disputed": bool((q.raw or {}).get("answer_disputed")),
     }

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { NButton, NModal, NSpin, useDialog, useMessage } from 'naive-ui'
 import { api } from '../api'
 import QuestionItem from '../components/QuestionItem.vue'
+import AppIcon from '../components/AppIcon.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
 
@@ -26,6 +27,21 @@ const savedAt = ref('')
 const submitting = ref(false)
 const confirmSubmit = ref(false)
 const showCard = ref(false) // 移动端答题卡抽屉
+
+/* ---------- 标记本题：模考内的记号笔（答题卡红点角标），按卷存本地 ---------- */
+const flagged = reactive(new Set())
+const flagKey = computed(() => `ky_exam_flags_${exam.value?.id ?? props.paperId}`)
+function loadFlags() {
+  try { JSON.parse(localStorage.getItem(flagKey.value) || '[]').forEach((id) => flagged.add(String(id))) } catch { /* 忽略脏数据 */ }
+}
+function saveFlags() { localStorage.setItem(flagKey.value, JSON.stringify([...flagged])) }
+const isFlagged = computed(() => flagged.has(String(item.value?.q?.id)))
+function toggleFlag() {
+  const id = String(item.value?.q?.id)
+  if (!id) return
+  if (flagged.has(id)) flagged.delete(id); else flagged.add(id)
+  saveFlags()
+}
 let clockTimer = null
 let saveTimer = null
 let serverOffset = 0
@@ -54,6 +70,8 @@ async function load() {
     })
   })
   flat.value = list
+  flagged.clear()
+  loadFlags()
   Object.assign(answers, data.answers || {})
   const firstUnanswered = list.findIndex((it) => !answers[String(it.q.id)])
   current.value = firstUnanswered >= 0 ? firstUnanswered : 0
@@ -216,6 +234,7 @@ watch(() => props.paperId, async (val, old) => {
   flat.value = []
   sections.value = []
   current.value = 0
+  flagged.clear()
   await boot()
 })
 onBeforeUnmount(() => {
@@ -273,11 +292,11 @@ onBeforeUnmount(() => {
                   <template v-for="(it, idx) in flat" :key="it.q.id">
                     <div v-if="it.sectionIndex === si" class="cell"
                       :class="{ answered: answers[String(it.q.id)] != null && answers[String(it.q.id)] !== '', current: idx === current }"
-                      @click="goto(idx)">{{ it.q.number }}</div>
+                      @click="goto(idx)">{{ it.q.number }}<i v-if="flagged.has(String(it.q.id))" class="flag-dot"></i></div>
                   </template>
                 </div>
               </template>
-              <div class="muted anscard-legend">深色＝已作答 · 橙框＝当前题</div>
+              <div class="muted anscard-legend">深色＝已作答 · 橙框＝当前题 · 红点＝已标记</div>
             </div>
           </aside>
         </div>
@@ -297,7 +316,12 @@ onBeforeUnmount(() => {
               <QuestionItem :q="item.q" v-model="answers[String(item.q.id)]"
                 :shared-options="item.group?.options" />
               <div class="q-nav">
-                <n-button quaternary :disabled="current === 0" @click="goto(current - 1)">← 上一题</n-button>
+                <span class="qn-left">
+                  <n-button quaternary :type="isFlagged ? 'warning' : 'default'" @click="toggleFlag">
+                    <AppIcon name="flag" :size="14" style="margin-right:4px" />{{ isFlagged ? '已标记' : '标记' }}
+                  </n-button>
+                  <n-button quaternary :disabled="current === 0" @click="goto(current - 1)">← 上一题</n-button>
+                </span>
                 <span class="kbd-hint">
                   <kbd>A</kbd>-<kbd>E</kbd> 选题 · <kbd>←</kbd><kbd>→</kbd> 切题
                 </span>
@@ -327,6 +351,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .exam-page { min-height: 100vh; background: var(--card); }
 .loading-center { display: flex; justify-content: center; padding-top: 120px; }
+.anscard .cell { position: relative; }
+.flag-dot { position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); }
+.qn-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .exam-topbar { position: sticky; top: 0; z-index: 15; display: flex; align-items: center; gap: 12px;
   padding: 10px 20px; background: var(--card); border-bottom: 1px solid var(--line-soft); }
 .exit-btn { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: var(--r-btn);

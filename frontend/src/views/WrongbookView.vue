@@ -36,6 +36,25 @@ const modules = computed(() => subjectDetails.value.find(s => s.code === subject
 const items = ref([])
 const loading = ref(false)
 const loadError = ref('')
+
+/* ---------- 收藏题：与练习页共享一份名单 ---------- */
+const favSet = ref(new Set())
+async function loadFavorites() {
+  try { favSet.value = new Set(await api('/api/favorites')) } catch { /* 静默 */ }
+}
+async function toggleFav() {
+  const q = item.value?.question
+  if (!q) return
+  try {
+    const r = await api(`/api/favorites/${q.id}`, { method: 'POST' })
+    const next = new Set(favSet.value)
+    if (r.favorited) next.add(q.id); else next.delete(q.id)
+    favSet.value = next
+    message.success(r.favorited ? '已收藏' : '已取消收藏')
+  } catch (e) {
+    if (e.status !== 401) message.error(e.message)
+  }
+}
 const subjectsError = ref('')
 const mastering = ref(false)
 let loadVersion = 0
@@ -191,6 +210,7 @@ onMounted(async () => {
   window.addEventListener('keydown', onKey)
   await loadSubjects()
   load()
+  loadFavorites()
 })
 onBeforeUnmount(() => {
   loadVersion += 1
@@ -292,14 +312,16 @@ onBeforeUnmount(() => {
           <div class="rf-q">
             <QuestionItem :key="item.question.id" :q="item.question" :model-value="item.last_answer" mode="review"
               :result="{ your_answer: item.last_answer, correct_answer: item.question.answer }"
-              :shared-options="item.question.group_options" />
+              :shared-options="item.question.group_options" show-fav :favorited="favSet.has(item.question.id)"
+              :structured="item.question.structured" @toggle-fav="toggleFav" />
           </div>
         </div>
         <template v-else>
         <GroupMaterial v-if="groupOf(item)" :key="item.question.id" :group="groupOf(item)" />
         <QuestionItem :key="item.question.id" :q="item.question" :model-value="item.last_answer" mode="review"
           :result="{ your_answer: item.last_answer, correct_answer: item.question.answer }"
-          :shared-options="item.question.group_options" />
+          :shared-options="item.question.group_options" show-fav :favorited="favSet.has(item.question.id)"
+          :structured="item.question.structured" @toggle-fav="toggleFav" />
         </template>
 
         <div class="verdict muted">

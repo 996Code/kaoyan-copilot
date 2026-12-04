@@ -45,13 +45,22 @@ const PACKS = [
   { label: '逻辑推理', subject: 'gz199', module: 'logic' },
   { label: '英二完形', subject: 'en2', module: 'cloze' },
   { label: '英二阅读', subject: 'en2', module: 'reading' },
+  { label: '收藏题', favorite: true },
 ]
 const activePack = ref(null)
+const favoriteOnly = ref(false)
 function packActive(pk) {
   return activePack.value && activePack.value.label === pk.label
 }
 function applyPack(pk) {
   if (loading.value || submitting.value) return
+  if (pk.favorite) {
+    favoriteOnly.value = true
+    activePack.value = pk
+    start()
+    return
+  }
+  favoriteOnly.value = false
   subject.value = pk.subject
   moduleCode.value = pk.module
   activePack.value = pk
@@ -60,6 +69,59 @@ function applyPack(pk) {
   year.value = null
   start()
 }
+
+/* ---------- 收藏题：题面星标跨页共享一份名单 ---------- */
+const favSet = ref(new Set())
+async function loadFavorites() {
+  try { favSet.value = new Set(await api('/api/favorites')) } catch { /* 静默：星标属增强功能 */ }
+}
+async function toggleFav() {
+  const q = item.value
+  if (!q) return
+  try {
+    const r = await api(`/api/favorites/${q.id}`, { method: 'POST' })
+    const next = new Set(favSet.value)
+    if (r.favorited) next.add(q.id); else next.delete(q.id)
+    favSet.value = next
+    message.success(r.favorited ? '已收藏，可在专项包「收藏题」里集中刷' : '已取消收藏')
+  } catch (e) {
+    if (e.status !== 401) message.error(e.message)
+  }
+}
+
+/* ---------- 断点续刷：会话存本地，重进可从上次那题继续 ---------- */
+const resume = ref(null)
+function saveCheckpoint() {
+  if (!started.value || finished.value || !questions.value.length) return
+  remember('pf_session', {
+    questions: JSON.parse(JSON.stringify(questions.value)),
+    idx: current.value,
+    stats: { ...stats },
+    answers: JSON.parse(JSON.stringify(givenAnswers)),
+    results: JSON.parse(JSON.stringify(checkedMap)),
+    label: favoriteOnly.value ? '收藏题' : `${moduleCode.value} · ${count.value} 题`,
+    savedAt: Date.now(),
+  })
+}
+function clearCheckpoint() { remember('pf_session', null) }
+function restoreSession(snap) {
+  questions.value = snap.questions
+  current.value = snap.idx || 0
+  stats.done = snap.stats?.done || 0
+  stats.correct = snap.stats?.correct || 0
+  Object.keys(givenAnswers).forEach((k) => delete givenAnswers[k])
+  Object.assign(givenAnswers, snap.answers || {})
+  Object.keys(checkedMap).forEach((k) => delete checkedMap[k])
+  Object.assign(checkedMap, snap.results || {})
+  myAnswer.value = givenAnswers[current.value] ?? null
+  checked.value = checkedMap[current.value] ?? null
+  finished.value = false
+  started.value = true
+  resume.value = null
+  setTimeout(() => { document.querySelector('.pstats')?.scrollIntoView({ block: 'start' }) }, 0)
+}
+function resumeSession() { if (resume.value) restoreSession(resume.value) }
+function discardResume() { resume.value = null; clearCheckpoint() }
 const minNumber = ref(null)
 const maxNumber = ref(null)
 
@@ -74,6 +136,8 @@ const current = ref(0)
 const myAnswer = ref(null)
 const checked = ref(null) // check 接口返回
 const stats = reactive({ done: 0, correct: 0 })
+const givenAnswers = reactive({}) // idx -> 已选答案（跳题回看用）
+const checkedMap = reactive({}) // idx -> check 返回（三态格子数据源）
 
 const moduleOptions = computed(() => {
   const sub = subjects.value.find((s) => s.code === subject.value)
@@ -111,10 +175,16 @@ async function start() {
   loadError.value = ''
   started.value = true
   try {
-    const params = new URLSearchParams({ subject: subject.value, module: moduleCode.value, limit: String(count.value), random: 'true' })
-    if (year.value) params.set('year', String(year.value))
-    if (minNumber.value != null) params.set('min_number', String(minNumber.value))
-    if (maxNumber.value != null) params.set('max_number', String(maxNumber.value))
+    const params = new URLSearchParams({ limit: String(count.value), random: 'true' })
+    if (favoriteOnly.value) {
+      params.set('favorite', '1')
+    } else {
+      params.set('subject', subject.value)
+      params.set('module', moduleCode.value)
+      if (year.value) params.set('year', String(year.value))
+      if (minNumber.value != null) params.set('min_number', String(minNumber.value))
+      if (maxNumber.value != null) params.set('max_number', String(maxNumber.value))
+    }
     questions.value = await api(`/api/practice/questions?${params}`)
     current.value = 0
     myAnswer.value = null
@@ -122,6 +192,9 @@ async function start() {
     finished.value = false
     stats.done = 0
     stats.correct = 0
+    Object.keys(givenAnswers).forEach((k) => delete givenAnswers[k])
+    Object.keys(checkedMap).forEach((k) => delete checkedMap[k])
+    clearCheckpoint()
     if (!questions.value.length) message.warning('没有符合条件的题目')
     else setTimeout(() => {
       // 题目区滚到视口顶部：筛选项不占首屏，阅读双区即刻满屏可见
@@ -148,6 +221,9 @@ async function check() {
     myAnswer.value = answer
     stats.done += 1
     if (checked.value.correct) stats.correct += 1
+    givenAnswers[current.value] = answer
+    checkedMap[current.value] = JSON.parse(JSON.stringify(checked.value))
+    saveCheckpoint()
   } catch (e) {
     if (e.status !== 401) message.error(e.message)
   } finally {
@@ -159,13 +235,28 @@ function next() {
   if (!checked.value || submitting.value || finished.value) return
   if (current.value >= questions.value.length - 1) {
     finished.value = true
+    clearCheckpoint()
     return
   }
   current.value += 1
-  myAnswer.value = null
-  checked.value = null
+  myAnswer.value = givenAnswers[current.value] ?? null
+  checked.value = checkedMap[current.value] ?? null
+  saveCheckpoint()
   // 阅读双区：换题后题目区回顶，材料区位置不动
   nextTick(() => document.querySelector('.reading-flow .rf-q')?.scrollTo({ top: 0 }))
+}
+
+// 本轮答题卡：点格子跳题（已答的题回看判定，未答的继续作答）
+function jumpTo(i) {
+  if (i < 0 || i >= questions.value.length || i === current.value) return
+  current.value = i
+  myAnswer.value = givenAnswers[i] ?? null
+  checked.value = checkedMap[i] ?? null
+}
+function cellCls(i) {
+  const c = checkedMap[i]
+  if (!c) return ''
+  return c.correct === true ? 'ok' : c.correct === false ? 'bad' : 'sub'
 }
 
 // 做题中：顶部（页签+筛选表单）整体收起，页面不整体滚动，只剩题面
@@ -176,6 +267,7 @@ function exitSession() {
   questions.value = []
   myAnswer.value = null
   checked.value = null
+  clearCheckpoint()
 }
 
 watch(subject, () => {
@@ -240,8 +332,18 @@ async function loadSubjects() {
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   loadSubjects()
+  loadFavorites()
+  // 断点恢复：7 天内的未完成会话给出「继续练习」入口
+  const saved = recall('pf_session', null)
+  if (saved && saved.questions?.length && (saved.idx || 0) < saved.questions.length
+      && Date.now() - (saved.savedAt || 0) < 7 * 24 * 3600 * 1000) {
+    resume.value = saved
+  }
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  saveCheckpoint() // 离开页面即存断点，下次可续刷
+})
 </script>
 
 <template>
@@ -261,12 +363,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <h2 class="page-h2" style="margin:2px 0 4px">专项练习</h2>
     <p class="muted pf-sub" style="margin:0 0 14px">按模块/年份抽题，即答即判，错题自动进错题记录</p>
 
+    <!-- 断点续刷：上次没练完的会话，一键接着来 -->
+    <div v-if="resume && !started" class="resume-bar">
+      <span class="rb-text">上次练到「{{ resume.label }}」第 {{ resume.idx + 1 }} / {{ resume.questions.length }} 题</span>
+      <n-button size="small" type="primary" @click="resumeSession">继续练习</n-button>
+      <button type="button" class="rb-discard" @click="discardResume">放弃</button>
+    </div>
+
     <n-card class="filters-card" :bordered="false" style="border-radius:14px; margin-bottom:16px">
       <div class="packs">
         <span class="packs-label muted">专项包：</span>
-        <n-button v-for="pk in PACKS" :key="pk.label" size="small" :disabled="loading || submitting || !subjects.length"
+        <n-button v-for="pk in PACKS" :key="pk.label" size="small"
+          :disabled="loading || submitting || (!subjects.length && !pk.favorite) || (pk.favorite && !favSet.size)"
+          :title="pk.favorite && !favSet.size ? '先在题目右侧点星标收藏' : ''"
           :type="packActive(pk) ? 'primary' : 'default'" @click="applyPack(pk)">
-          {{ pk.label }}
+          {{ pk.label }}{{ pk.favorite && favSet.size ? ` ${favSet.size}` : '' }}
         </n-button>
       </div>
       <div class="filters" style="margin-top:10px">
@@ -298,6 +409,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <button type="button" class="exit-session" @click="exitSession">重选</button>
       </div>
 
+      <!-- 本轮答题卡：绿=对 红=错 灰=未答，点格子跳题 -->
+      <div v-if="questions.length > 1" class="pf-nav" role="group" aria-label="本轮答题卡">
+        <button v-for="(qq, i) in questions" :key="qq.id" type="button" class="pf-cell"
+          :class="[cellCls(i), { cur: i === current }]"
+          :title="`第 ${i + 1} 题${checkedMap[i] ? (checkedMap[i].correct === true ? ' · 答对' : checkedMap[i].correct === false ? ' · 答错' : ' · 主观题') : ' · 未答'}`"
+          @click="jumpTo(i)">{{ i + 1 }}</button>
+      </div>
+
       <div class="practice-card">
         <!-- 阅读题（含新题型）：移动端双区；桌面选择题双栏（材料左/选项右）。确认按钮并入题区 -->
         <div v-if="isMatFlowGroup(group)" class="reading-flow fit" :class="{ 'desk-2col': isChoiceReadingGroup(group) }"
@@ -306,7 +425,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <div class="rf-q" :inert="submitting">
             <QuestionItem :key="item.id" :q="item" v-model="myAnswer" :mode="checked ? 'review' : 'take'"
               :result="checked ? { your_answer: myAnswer, correct_answer: checked.correct_answer } : null"
-              :shared-options="group?.options" retap-submit @confirm="check" />
+              :shared-options="group?.options" retap-submit show-fav :favorited="favSet.has(item.id)"
+              :structured="checked?.structured" @confirm="check" @toggle-fav="toggleFav" />
             <div class="p-actions" v-if="checked || item.qtype !== 'single_choice'">
               <n-button v-if="!checked" type="primary" :loading="submitting" :disabled="submitting || myAnswer == null || myAnswer === ''" @click="check">
                 确认答案
@@ -320,7 +440,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div :inert="submitting">
         <QuestionItem :key="item.id" :q="item" v-model="myAnswer" :mode="checked ? 'review' : 'take'"
           :result="checked ? { your_answer: myAnswer, correct_answer: checked.correct_answer } : null"
-          :shared-options="group?.options" retap-submit @confirm="check" />
+          :shared-options="group?.options" retap-submit show-fav :favorited="favSet.has(item.id)"
+          :structured="checked?.structured" @confirm="check" @toggle-fav="toggleFav" />
         </div>
 
         <div class="p-actions" v-if="checked || item.qtype !== 'single_choice'">
@@ -358,6 +479,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </template>
 
 <style scoped>
+.resume-bar { display:flex; align-items:center; gap:10px; padding:10px 14px; margin-bottom:12px;
+  border:1px solid var(--blue-line); background:var(--blue-bg); border-radius:10px; font-size:13px; }
+.rb-text { flex:1; min-width:0; color:var(--blue-deep); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rb-discard { border:none; background:transparent; color:var(--t3); font-size:12px; cursor:pointer; padding:4px 6px; }
+.pf-nav { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:10px; }
+.pf-cell { min-width:30px; height:26px; padding:0 5px; border-radius:6px; border:1px solid var(--line);
+  background:transparent; color:var(--t2); font-size:12px; cursor:pointer; font-variant-numeric:tabular-nums; }
+.pf-cell.ok { background:var(--ok-bg); border-color:var(--ok); color:var(--ok-ink); }
+.pf-cell.bad { background:var(--bad-bg); border-color:var(--bad); color:var(--bad-ink); }
+.pf-cell.sub { background:var(--blue-bg); border-color:var(--blue-line); color:var(--blue-deep); }
+.pf-cell.cur { outline:2px solid var(--warn); outline-offset:1px; font-weight:700; }
 .page-seg { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
 .page-seg .n-button { min-height:44px; padding:0 4px; font-size:13px; }
 .filters { display:grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, .8fr) auto; gap:10px; align-items:end; }

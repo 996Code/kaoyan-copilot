@@ -48,6 +48,19 @@ async function addToVocab() {
 
 function closePopup() { popup.value = null }
 
+// 图表作文缺图占位：英二大作文（组内题号≥48）按历年惯例必配图表，缺了就明确占位，
+// 小作文（47）书信无图属正常；管综写作仅在题面文字提及图时占位
+const chartMissing = computed(() => {
+  if (props.group.material_image) return false
+  const g = props.group.gtype || ''
+  if (g === 'writing') {
+    const qs = props.group.questions || []
+    const maxNo = qs.length ? Math.max(...qs.map((x) => x.number || 0)) : 48
+    return maxNo >= 48
+  }
+  return g === 'gz_essay' && /图|chart|漫画/i.test(`${props.group.title || ''}${props.group.material || ''}`)
+})
+
 // 材料按单词拆分（精读开启时），保留空白结构
 const matSegments = computed(() => {
   if (!intensive.value || !props.group.material || isCloze()) return null
@@ -107,6 +120,7 @@ const matSegments = computed(() => {
     <!-- 作文图表 -->
     <img v-if="group.material_image" :src="base + 'paper-assets/' + group.material_image"
       :alt="group.title || '图表'" class="chart-img lightbox-img" />
+    <div v-else-if="chartMissing" class="chart-missing">原图待补录 · 图表素材缺失，请按题干文字描述作答</div>
     </div>
 
     <!-- 查词弹层 -->
@@ -155,6 +169,9 @@ export default {
 .shared-opt { display: flex; gap: 8px; align-items: baseline; }
 .so-key { flex: none; color: var(--blue); }
 .chart-img { max-width: 92%; display: block; margin: 10px auto; border: 1px solid var(--line); border-radius: 8px; }
+.chart-missing { margin: 10px auto; max-width: 92%; padding: 14px 12px; text-align: center;
+  border: 1px dashed var(--line); border-radius: 8px; color: var(--t3); font-size: 12.5px;
+  background: rgba(128,128,128,.04); }
 .word-popup { position: fixed; z-index: 60; width: 224px; background: #fff; border: 1px solid var(--line);
   border-radius: 10px; padding: 10px 12px; box-shadow: var(--shadow-pop); font-size: 13px; }
 .wp-head { display: flex; align-items: center; gap: 6px; }

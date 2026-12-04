@@ -10,8 +10,11 @@ const props = defineProps({
   result: { type: Object, default: null }, // {your_answer, is_correct}
   sharedOptions: { type: Object, default: null }, // 新题型共享选项 {A:text}
   retapSubmit: { type: Boolean, default: false }, // 练习模式：选中行再点一次=提交
+  showFav: { type: Boolean, default: false }, // 是否显示收藏星标（练习/错题/报告）
+  favorited: { type: Boolean, default: false },
+  structured: { type: Object, default: null }, // 离线预生成结构化解析 {core,trap,options}
 })
-const emit = defineEmits(['update:modelValue', 'confirm'])
+const emit = defineEmits(['update:modelValue', 'confirm', 'toggle-fav'])
 
 const options = computed(() => {
   if (props.q.options && props.q.options.length) return props.q.options
@@ -51,6 +54,14 @@ const wordCount = computed(() =>
     <div class="stem-wrap">
       <span class="qnum">{{ q.number }}.</span>
       <RichText :text="q.stem" />
+      <button v-if="showFav" type="button" class="fav-btn" :class="{ on: favorited }"
+        :title="favorited ? '取消收藏' : '收藏本题'" :aria-pressed="favorited"
+        @click.stop="emit('toggle-fav')">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"
+          stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3l2.7 5.6 6.1.8-4.5 4.2 1.1 6-5.4-2.9-5.4 2.9 1.1-6L3.2 9.4l6.1-.8L12 3z" />
+        </svg>
+      </button>
     </div>
 
     <div v-if="isChoice" class="opts">
@@ -74,6 +85,17 @@ const wordCount = computed(() =>
         {{ wordCount }} 字
       </div>
     </div>
+
+    <!-- 离线预生成结构化解析：考点 / 易错 / 选项逐项（review 态由各视图随题目带入） -->
+    <div v-if="mode === 'review' && structured" class="structured">
+      <span v-if="structured.core" class="sa-core">核心考点：{{ structured.core }}</span>
+      <div v-if="structured.trap" class="sa-trap">易错点：{{ structured.trap }}</div>
+      <div v-if="structured.options" class="sa-opts">
+        <div v-for="(t, k) in structured.options" :key="k" class="sa-opt">
+          <b>{{ k }}</b><span>{{ t }}</span>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -81,6 +103,22 @@ const wordCount = computed(() =>
 .qitem { font-size: 15px; }
 .stem-wrap { display: flex; gap: 8px; margin-bottom: 8px; align-items: baseline; }
 .qnum { font-weight: 700; flex: none; }
+/* 收藏星标：题干行右侧，顺手标记 */
+.fav-btn { flex: none; margin-left: auto; align-self: center; width: 30px; height: 30px;
+  border: none; background: transparent; color: var(--t3); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; }
+.fav-btn:hover { background: var(--line-soft); color: var(--warn); }
+.fav-btn.on { color: var(--warn); }
+.fav-btn.on svg { fill: currentColor; }
+/* 结构化解析块 */
+.structured { margin-top: 10px; display: grid; gap: 6px; }
+.sa-core { display: inline-block; align-self: flex-start; max-width: 100%; padding: 3px 10px;
+  border-radius: 99px; background: var(--blue-bg); color: var(--blue-deep); font-size: 12.5px; font-weight: 600; }
+.sa-trap { padding: 6px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn-ink);
+  font-size: 13px; line-height: 1.6; }
+.sa-opts { display: grid; gap: 4px; }
+.sa-opt { display: flex; gap: 8px; font-size: 13px; color: var(--t2); line-height: 1.6; }
+.sa-opt b { flex: none; color: var(--t1); }
 .subjective { margin-top: 6px; }
 .readonly-essay { white-space: pre-wrap; background: rgba(128,128,128,.05); border: 1px dashed #d5d9e4; border-radius: 10px; padding: 12px 14px; min-height: 60px; }
 /* 选中行上的提交按钮：再点一次即提交，不另占一行 */
