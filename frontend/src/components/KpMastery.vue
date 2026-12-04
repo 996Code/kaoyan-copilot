@@ -75,7 +75,10 @@ onMounted(init)
 
     <!-- 汇总 -->
     <div class="kp-sum panel" v-if="!loading && summary.total">
-      <div class="sum-item"><b>{{ summary.studiedCount }}</b><span class="muted"> / {{ summary.total }} 考点已练</span></div>
+      <div class="sum-item">
+        <b>{{ summary.studiedCount }}<span class="muted sum-of"> / {{ summary.total }}</span></b>
+        <span class="muted">考点已练</span>
+      </div>
       <div class="sum-item"><b :class="summary.accuracy != null && summary.accuracy < 60 ? 'bad' : ''">{{ summary.accuracy == null ? '—' : summary.accuracy + '%' }}</b><span class="muted">总正确率</span></div>
       <div class="sum-item"><b :class="summary.wrongOpen ? 'bad' : ''">{{ summary.wrongOpen }}</b><span class="muted">待巩固错题</span></div>
     </div>
@@ -128,8 +131,9 @@ onMounted(init)
 .kp-sum { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 12px; border-radius: var(--r-card); margin-bottom: 10px; text-align: center; }
 .sum-item b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
 .sum-item span { font-size: 12px; }
+.sum-of { font-size: 13px; font-weight: 400; }
 .kp-list { display: grid; gap: 8px; }
-.kp-item { display: grid; grid-template-columns: minmax(170px, 2.2fr) minmax(60px, 1fr) 52px minmax(84px, auto) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; cursor: pointer; text-align: left; font-size: 13px; min-height: 44px; }
+.kp-item { display: grid; grid-template-columns: minmax(170px, 1.2fr) minmax(60px, 1fr) 52px minmax(84px, auto) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; cursor: pointer; text-align: left; font-size: 13px; min-height: 44px; }
 .kp-item:hover { border-color: var(--blue); }
 .kp-item.fresh { opacity: .55; }
 .ki-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 220px; min-width: 200px; }
