@@ -116,8 +116,8 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
     <AiPaperGen v-else-if="pageTab === 'ai'" />
 
     <template v-else>
-      <!-- 科目选择 + 年份下拉 -->
-      <div class="subj-bar">
+      <!-- 科目选择（多科目才显示）+ 年份下拉 -->
+      <div v-if="subjectList.length > 1" class="subj-bar">
         <div class="subject-segment" role="group" aria-label="模考科目">
         <n-button v-for="c in subjectList.map((x) => x.code)" :key="c" size="small" :disabled="loading"
           :aria-pressed="subject === c" :type="subject === c ? 'primary' : 'default'" @click="pick(c)">
@@ -135,11 +135,12 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
         <div v-if="isGaoxiang" class="muted" style="font-size:12px; margin:0 0 8px">
           高项自 2024 起一年一考（5 月机考），同场考试分多批次上机，各批次题本不同——「第1/第2批次」均为真实批次卷，历年真题间部分题目复用属考试常态。
         </div>
-        <div v-if="isGaoxiang" class="block-tabs" role="group" aria-label="试卷分块">
+        <div v-if="isGaoxiang" class="block-tabs" role="group" aria-label="试卷分块与年份">
           <n-button size="small" :type="blockTab === '' ? 'primary' : 'default'" @click="blockTab = ''">全部（{{ yearPapers.length }}）</n-button>
           <n-button v-for="b in BLOCKS" :key="b.key" size="small" :type="blockTab === b.key ? 'primary' : 'default'" @click="blockTab = b.key">
             {{ b.label }}（{{ yearPapers.filter((p) => blockOf(p.name) === b.key).length }}）
           </n-button>
+          <div class="year-field year-inline"><n-select v-model:value="year" aria-label="试卷年份" :input-props="{ 'aria-label': '试卷年份' }" :disabled="loading || !years.length" :options="yearOptions" placeholder="年份" size="small" /></div>
         </div>
         <!-- 选中年份的试卷卡：考研一年一套，高项一年多批次，全部渲染 -->
         <div v-if="!yearPapersFiltered.length" class="muted" style="padding:28px 0; text-align:center">
@@ -179,7 +180,9 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
 .year-field :deep(.n-base-selection) { min-height:44px; }
 .error-state { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:14px 0; }
 .paper-hero .n-button { min-height:44px; }
-.block-tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; }
+.block-tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; align-items:center; }
+.block-tabs .year-inline { margin-left:auto; width:132px; }
+.block-tabs .year-inline .n-base-selection { min-height:32px; }
 .paper-hero { padding: 28px 24px; text-align: center; border-radius: var(--r-card); }
 .ph-year { font-size: 34px; font-weight: 900; color: var(--blue); font-variant-numeric: tabular-nums; line-height: 1; }
 .ph-name { font-size: 15px; margin: 10px 0 4px; font-weight: 600; }
