@@ -72,8 +72,8 @@ const matSegments = computed(() => {
     <div class="gmat-body">
     <div v-if="group.title" class="gtitle">{{ group.title }}</div>
 
-    <!-- 普通模式 -->
-    <RichText v-if="group.material && (!intensive || !isTextMat || isCloze())" :text="group.material" />
+    <!-- 普通模式（完形除外：完形由下方空位分支独占渲染，否则 {{n}} 会原样多出一遍） -->
+    <RichText v-if="group.material && !isCloze() && (!intensive || !isTextMat)" :text="group.material" />
 
     <!-- 精读模式：单词可点 -->
     <div v-if="intensive && isTextMat && matSegments" class="rich intensive-text">
