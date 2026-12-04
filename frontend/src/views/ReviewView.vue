@@ -16,6 +16,22 @@ const loading = ref(true)
 const cards = ref([])
 const idx = ref(0)
 const myAnswer = ref(null)
+
+/* ---------- 收藏题：复习流里也可标记重点（与练习/错题/报告同一份名单） ---------- */
+const favSet = ref(new Set())
+async function loadFavorites() {
+  try { favSet.value = new Set(await api('/api/favorites')) } catch { /* 静默 */ }
+}
+async function toggleFav() {
+  const q = card.value?.question
+  if (!q) return
+  try {
+    const r = await api(`/api/favorites/${q.id}`, { method: 'POST' })
+    const next = new Set(favSet.value)
+    if (r.favorited) next.add(q.id); else next.delete(q.id)
+    favSet.value = next
+  } catch { /* 静默 */ }
+}
 const result = ref(null) // answer_question 返回
 const revealed = ref(false) // 单词卡翻面
 const ratingWord = ref(false)
@@ -177,6 +193,7 @@ function onKey(e) {
 onMounted(() => {
   window.addEventListener('keydown', onKey)
   load()
+  loadFavorites()
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
@@ -260,7 +277,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <div class="rf-q" :inert="submitting">
             <QuestionItem :key="card.card_id" :q="card.question" v-model="myAnswer" :mode="result ? 'review' : 'take'"
               :result="result ? { your_answer: myAnswer, correct_answer: result.correct_answer } : null"
-              :shared-options="card.question.group_options" />
+              :shared-options="card.question.group_options" show-fav :favorited="favSet.has(card.question.id)"
+              :structured="result?.structured" @toggle-fav="toggleFav" />
           </div>
         </div>
         <template v-else>
@@ -268,7 +286,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <div :inert="submitting">
         <QuestionItem :key="card.card_id" :q="card.question" v-model="myAnswer" :mode="result ? 'review' : 'take'"
           :result="result ? { your_answer: myAnswer, correct_answer: result.correct_answer } : null"
-          :shared-options="card.question.group_options" />
+          :shared-options="card.question.group_options" show-fav :favorited="favSet.has(card.question.id)"
+          :structured="result?.structured" @toggle-fav="toggleFav" />
         </div>
         </template>
 

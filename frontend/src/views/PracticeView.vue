@@ -252,6 +252,7 @@ function jumpTo(i) {
   current.value = i
   myAnswer.value = givenAnswers[i] ?? null
   checked.value = checkedMap[i] ?? null
+  saveCheckpoint() // 浏览到哪题，断点就停在哪题
 }
 function cellCls(i) {
   const c = checkedMap[i]
