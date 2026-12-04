@@ -83,11 +83,13 @@ docker run -d --name "$NAME" \
   "$NAME" >/dev/null
 
 echo -n "==> 等待健康检查"
+PREFIX="${APP_PREFIX:-}"
 for i in $(seq 1 30); do
-  if curl -sf "http://localhost:${PORT}/api/health" >/dev/null 2>&1; then
+  # 健康检查必须带 APP_PREFIX（子路径部署时 /api/health 不存在，会误报超时）
+  if curl -sf "http://localhost:${PORT}${PREFIX}/api/health" >/dev/null 2>&1; then
     echo " OK"
     echo ""
-    echo "部署完成 ✅  http://localhost:${PORT}   （局域网：http://<本机IP>:${PORT}）"
+    echo "部署完成 ✅  http://localhost:${PORT}${PREFIX}   （局域网：http://<本机IP>:${PORT}${PREFIX}）"
     echo "数据库：$DB_URL"
     echo "查看日志：docker logs -f $NAME"
     exit 0
