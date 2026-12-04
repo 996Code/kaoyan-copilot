@@ -106,7 +106,9 @@ cd backend
 .venv/bin/python -I scripts/import_english2.py      # 英二 17 套（增量单套：传参如 2026-2）
 .venv/bin/python -I scripts/import_guanzong.py      # 管综 18 套
 .venv/bin/python -I scripts/import_vocab.py         # 词汇 5530
-.venv/bin/python -I scripts/import_gaoxiang.py      # 软考高项（ruankao 题库→18 真题卷/3686 选择/445 案例/64 论文/129 考点；--reset 重导）
+.venv/bin/python -I scripts/import_gaoxiang.py      # 软考高项（ruankao 题库→综合知识/案例/论文三块卷；--reset 重导）
+.venv/bin/python -I scripts/import_cnitpm_docx.py --docx ../data/raw/cnitpm/2018a.docx --term "2018年上半年"   # 信管网 DOCX 补缺题（2018上/下、2019上已导）
+.venv/bin/python -I scripts/import_awesome_md.py --md "../data/raw/awesome-ruankao/真题/信息系统项目管理师/2024年上半年/综合知识.md" --term "2024年上半年"   # awesome md 合集补卷（2024 合集 75 题已导）      # 软考高项（ruankao 题库→18 真题卷/3686 选择/445 案例/64 论文/129 考点；--reset 重导）
 .venv/bin/python -I scripts/apply_answer_verdict.py # 答案裁决修正（26 处）
 .venv/bin/python -I scripts/verify_data.py          # 数据对账校验
 .venv/bin/python -I scripts/crosscheck_gz_answers.py# 管综答案交叉校验
