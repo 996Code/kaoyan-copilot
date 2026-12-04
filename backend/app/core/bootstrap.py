@@ -116,6 +116,7 @@ def seed_kp_content() -> None:
     except ImportError:
         return  # 常量文件尚未导出
     from app.core.db import SessionLocal
+    from app.models import Subject
 
     with SessionLocal() as s:
         filled = 0
