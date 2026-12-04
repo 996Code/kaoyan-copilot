@@ -30,7 +30,11 @@ from app.models import (  # noqa: E402
     QuestionGroup, Subject, question_knowledge_point,
 )
 
-BANK = Path(__file__).resolve().parents[2] / "data/raw/ruankao/data/banks/itpm.json"
+_ROOT = Path(__file__).resolve().parents[2]
+BANK = _ROOT / "data/raw/ruankao/data/banks/itpm.json"
+if not BANK.exists():
+    # 服务器/无 data/raw 环境：随 git 走的 fixtures 副本
+    BANK = Path(__file__).resolve().parent / "fixtures" / "itpm.json"
 SUBJECT_CODE = "gaoxiang"
 SUBJECT_NAME = "信息系统项目管理师"
 GENERIC_CHAPTERS = {"历年真题", "模拟密卷"}  # 非教程章，真题/模拟卷的 module 占位
@@ -100,6 +104,13 @@ def upsert_kp(session, module, name: str, sort: int):
         )
         session.add(kp)
         session.flush()
+    if kp.description is None:
+        try:
+            from app.core.kp_content_data import KP_CONTENT
+
+            kp.description = KP_CONTENT.get(("gaoxiang", name))
+        except ImportError:
+            pass
     return kp
 
 
@@ -493,6 +504,73 @@ def main(reset: bool) -> None:
             "论文：从当期试题中任选一题，按规定结构写作。交卷后可用 AI 批改对照写作要点。",
         )
         print(f"案例卷：新建 {n_case} 套 · 论文卷：新建 {n_essay} 套")
+
+        # ---- fixtures/itpm_extra.json：信管网 DOCX + awesome md 的解析产物（随 git 走） ----
+        extra_path = Path(__file__).resolve().parent / "fixtures" / "itpm_extra.json"
+        if extra_path.exists():
+            import json as _json
+
+            extra = _json.loads(extra_path.read_text(encoding="utf-8"))
+            merged = 0
+            for term, qs in extra.items():
+                pname = f"{term} 综合知识"
+                paper = session.scalar(
+                    select(Paper).where(Paper.source == "ruankao", Paper.name == pname)
+                )
+                if paper is None:
+                    paper = Paper(
+                        name=pname, year=year_of(term), subject_id=subject.id,
+                        duration_minutes=150, total_score=75, source="ruankao",
+                    )
+                    session.add(paper)
+                    session.flush()
+                    sec = PaperSection(
+                        paper_id=paper.id, module_id=mods["历年真题"].id,
+                        name="综合知识", sort=1,
+                        instructions="单项选择题，每题 1 分。回忆版合集，部分批次题目。",
+                    )
+                    session.add(sec)
+                    session.flush()
+                    existing_nos = set()
+                else:
+                    sec = session.scalar(select(PaperSection).where(PaperSection.paper_id == paper.id))
+                    existing_nos = {
+                        qq.number
+                        for qq in session.scalars(
+                            select(Question).join(PaperQuestion, PaperQuestion.question_id == Question.id)
+                            .where(PaperQuestion.section_id == sec.id)
+                        ).all()
+                    }
+                for q in qs:
+                    if q["no"] in existing_nos:
+                        continue
+                    src = f"extra:{term}:{q['no']}"
+                    if session.scalar(select(Question.id).where(Question.source_note == src)):
+                        continue
+                    row = Question(
+                        module_id=mods["历年真题"].id,
+                        qtype="single_choice",
+                        number=q["no"],
+                        stem=q["stem"],
+                        options=[{"key": k, "text": q["options"][k]} for k in "ABCD"],
+                        answer=q["answer"],
+                        analysis=q.get("analysis"),
+                        year=year_of(term),
+                        score=1.0,
+                        source_note=src,
+                        raw={"term": term, "source_type": "real", "via": "fixtures"},
+                    )
+                    session.add(row)
+                    session.flush()
+                    max_sort = session.scalar(
+                        select(PaperQuestion.sort).where(PaperQuestion.section_id == sec.id)
+                        .order_by(PaperQuestion.sort.desc()).limit(1)
+                    )
+                    session.add(PaperQuestion(question_id=row.id, section_id=sec.id, sort=(max_sort or 0) + 1))
+                    merged += 1
+                session.commit()
+            print(f"fixtures 补题/建卷：合并 {merged} 道")
+
         print("高项导入完成 ✅")
 
 
