@@ -132,6 +132,9 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
 
       <template v-else-if="subject && paper">
         <!-- 高项：按考试大纲三块筛选（综合知识/案例分析/论文） -->
+        <div v-if="isGaoxiang" class="muted" style="font-size:12px; margin:0 0 8px">
+          高项自 2024 起一年一考（5 月机考），同场考试分多批次上机，各批次题本不同——「第1/第2批次」均为真实批次卷，历年真题间部分题目复用属考试常态。
+        </div>
         <div v-if="isGaoxiang" class="block-tabs" role="group" aria-label="试卷分块">
           <n-button size="small" :type="blockTab === '' ? 'primary' : 'default'" @click="blockTab = ''">全部（{{ yearPapers.length }}）</n-button>
           <n-button v-for="b in BLOCKS" :key="b.key" size="small" :type="blockTab === b.key ? 'primary' : 'default'" @click="blockTab = b.key">
