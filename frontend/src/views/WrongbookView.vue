@@ -31,7 +31,12 @@ const deepSubject = typeof route.query.subject === 'string' ? route.query.subjec
 // 深链科目合法性等科目清单到位后在 loadSubjects 里校验
 
 const subjectDetails = ref([])
-const modules = computed(() => subjectDetails.value.find(s => s.code === subject.value)?.modules || [])
+// 模块 chips 只列有错题的（待巩固或已消灭）：错题本是刷错题的地方，空模块没有意义
+// （考研 4-5 个模块全列无妨；高项 27 个教程章全列会淹掉真正有错题的）
+const modules = computed(() => {
+  const all = subjectDetails.value.find(s => s.code === subject.value)?.modules || []
+  return all.filter((m) => modCount(m.code) > 0)
+})
 const items = ref([])
 const loading = ref(false)
 const loadError = ref('')

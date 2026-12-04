@@ -13,6 +13,8 @@ const stats = ref([])
 const loading = ref(true)
 
 const subjectName = (c) => subjectLabel(c)
+// 考点路径「A>B」展示成「A › B」，长名靠 title 看全
+const prettyKp = (name) => String(name || '').replace(/>/g, ' › ')
 
 // 有作答的考点按正确率升序（薄弱在前），未作答的排后面灰显
 const ordered = computed(() => {
@@ -58,7 +60,7 @@ onMounted(init)
 
 <template>
   <div :class="embedded ? '' : 'page'">
-    <div class="subj-bar" role="group" aria-label="考点科目">
+    <div v-if="subjects.length > 1" class="subj-bar" role="group" aria-label="考点科目">
       <n-button v-for="c in subjects" :key="c.code" size="small"
         :aria-pressed="subject === c.code" :type="subject === c.code ? 'primary' : 'default'" @click="subject = c.code">
         {{ subjectName(c.code) }}
@@ -67,7 +69,7 @@ onMounted(init)
 
     <!-- 汇总 -->
     <div class="kp-sum panel" v-if="!loading && summary.total">
-      <div class="sum-item"><b>{{ summary.studiedCount }}</b><span class="muted">/{{ summary.total }} 考点已练</span></div>
+      <div class="sum-item"><b>{{ summary.studiedCount }}</b><span class="muted"> / {{ summary.total }} 考点已练</span></div>
       <div class="sum-item"><b :class="summary.accuracy != null && summary.accuracy < 60 ? 'bad' : ''">{{ summary.accuracy == null ? '—' : summary.accuracy + '%' }}</b><span class="muted">总正确率</span></div>
       <div class="sum-item"><b :class="summary.wrongOpen ? 'bad' : ''">{{ summary.wrongOpen }}</b><span class="muted">待巩固错题</span></div>
     </div>
@@ -79,13 +81,14 @@ onMounted(init)
         :class="{ fresh: !k.attempted }"
         :aria-label="`${k.name}，${k.attempted ? `正确率 ${pct(k)}%` : '未作答'}${k.wrong_open ? `，待巩固错题 ${k.wrong_open} 题` : ''}，点击查看错题`"
         @click="$router.push({ path: '/wrongbook', query: { subject, kp: k.name } })">
-        <span class="ki-name">{{ k.name }}</span>
+        <span class="ki-name" :title="k.name">{{ prettyKp(k.name) }}</span>
         <span class="ki-bar"><span class="ki-fill" :class="barClass(k)" :style="{ width: k.attempted ? Math.max(4, pct(k)) + '%' : '0%' }"></span></span>
         <span class="ki-val" :class="{ bad: k.accuracy != null && k.accuracy < 0.5 }">
           {{ k.attempted ? pct(k) + '%' : '未作答' }}
         </span>
         <span class="ki-meta muted">{{ k.attempted }} 题<template v-if="k.wrong_open"> · 待巩固 {{ k.wrong_open }}</template></span>
-        <span class="ki-go">错题 ›</span>
+        <span v-if="k.wrong_open" class="ki-go">错题 ›</span>
+        <span v-else class="ki-go muted" style="visibility:hidden" aria-hidden="true">错题 ›</span>
       </button>
     </div>
 
@@ -103,10 +106,10 @@ onMounted(init)
 .sum-item b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
 .sum-item span { font-size: 12px; }
 .kp-list { display: grid; gap: 8px; }
-.kp-item { display: grid; grid-template-columns: 110px minmax(60px, 1fr) 52px minmax(84px, auto) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; cursor: pointer; text-align: left; font-size: 13px; min-height: 44px; }
+.kp-item { display: grid; grid-template-columns: minmax(170px, 2.2fr) minmax(60px, 1fr) 52px minmax(84px, auto) auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; cursor: pointer; text-align: left; font-size: 13px; min-height: 44px; }
 .kp-item:hover { border-color: var(--blue); }
 .kp-item.fresh { opacity: .55; }
-.ki-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ki-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 220px; min-width: 200px; }
 .ki-bar { height: 8px; border-radius: 99px; background: var(--line-soft); overflow: hidden; }
 .ki-fill { display: block; height: 100%; border-radius: 99px; }
 .ki-fill.bad { background: var(--bad); } .ki-fill.mid { background: var(--warn-ink); } .ki-fill.ok { background: var(--ok); }

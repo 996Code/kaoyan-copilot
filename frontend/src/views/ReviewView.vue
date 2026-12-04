@@ -59,7 +59,7 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const qp = filter ? `&card_type=${filter}` : ''
+    const qp = filter ? `&card_type=${filter}` : '' + (getTrack() ? `&track=${getTrack()}` : '')
     const data = await api(`/api/review/queue?limit=40${qp}`)
     if (version !== loadVersion) return
     cards.value = data.cards
@@ -215,7 +215,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <n-button v-if="!isGaoxiang" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'word' ? 'primary' : 'default'" @click="cardFilter = 'word'; load()">
           单词卡 {{ dueLeft.word }}
         </n-button>
-        <n-button v-if="dueLeft.knowledge" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'knowledge' ? 'primary' : 'default'" @click="cardFilter = 'knowledge'; load()">
+        <n-button v-if="!isGaoxiang && dueLeft.knowledge" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'knowledge' ? 'primary' : 'default'" @click="cardFilter = 'knowledge'; load()">
           <template v-if="!isGaoxiang">知识卡 {{ dueLeft.knowledge }}</template>
         </n-button>
       </div>

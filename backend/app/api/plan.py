@@ -24,9 +24,12 @@ GOALS = {"gz199": 120.0, "en2": 55.0, "gaoxiang": 45.0}  # 国家线 / 高项及
 FULL = {"gz199": 200.0, "en2": 100.0, "gaoxiang": 75.0}
 
 
-def _track_subject_codes(session) -> list[str]:
-    """全部考试域的科目 code（新域 gaoxiang 自动纳入看板/趋势）。"""
-    return list(session.scalars(select(Subject.code).order_by(Subject.id)).all())
+def _track_subject_codes(session, track: str | None = None) -> list[str]:
+    """科目 code 列表；传 track 只取该考试域（today/trends 按当前类别出数）。"""
+    stmt = select(Subject.code).order_by(Subject.id)
+    if track:
+        stmt = stmt.where(Subject.track == track)
+    return list(session.scalars(stmt).all())
 
 
 def _estimate_scores(session, user_id: int) -> dict[str, list[dict]]:
@@ -102,19 +105,30 @@ def _local_midnight_utc() -> datetime:
 
 
 @router.get("/today")
-def today(user: User = Depends(current_user), session: Session = Depends(get_session)):
+def today(
+    track: str | None = None,
+    user: User = Depends(current_user),
+    session: Session = Depends(get_session),
+):
     now = datetime.now(timezone.utc)
     exam_date = date.fromisoformat(settings.exam_date)
     days_left = (exam_date - datetime.now().astimezone().date()).days
 
-    # --- 复习到期 ---
+    # --- 复习到期（错题卡按当前考试域过滤；单词卡是考研域专属） ---
     due = {"wrong_question": 0, "word": 0}
+    from app.api.review import _wrong_track_filter
+
+    wrong_filter = _wrong_track_filter(session, track)
     for ct in due:
-        due[ct] = len(
-            session.scalars(
-                select(ReviewCard.id).where(ReviewCard.user_id == user.id, ReviewCard.card_type == ct, ReviewCard.due <= now)
-            ).all()
+        cstmt = select(ReviewCard.id).where(
+            ReviewCard.user_id == user.id, ReviewCard.card_type == ct, ReviewCard.due <= now
         )
+        if ct == "wrong_question" and wrong_filter is not None:
+            cstmt = cstmt.where(ReviewCard.ref_id.in_(wrong_filter))
+        if track == "gaoxiang" and ct == "word":
+            due[ct] = 0
+        else:
+            due[ct] = len(session.scalars(cstmt).all())
     total_cards = len(
         session.scalars(select(ReviewCard.id).where(ReviewCard.user_id == user.id)).all()
     )
@@ -143,7 +157,11 @@ def today(user: User = Depends(current_user), session: Session = Depends(get_ses
         .join(Question, AnswerRecord.question_id == Question.id)
         .join(Module, Question.module_id == Module.id)
         .join(Subject, Module.subject_id == Subject.id)
-        .where(AnswerRecord.user_id == user.id, AnswerRecord.is_correct.is_not(None))
+        .where(
+            AnswerRecord.user_id == user.id,
+            AnswerRecord.is_correct.is_not(None),
+            Subject.track == track if track else True,
+        )
         .group_by(Module.code, Module.name, Subject.code, Subject.name)
     ).all()
     modules_acc = [
@@ -167,7 +185,7 @@ def today(user: User = Depends(current_user), session: Session = Depends(get_ses
         ).all()
     )
     suggestions = []
-    for sub_code in _track_subject_codes(session):
+    for sub_code in _track_subject_codes(session, track):
         papers = session.execute(
             select(Paper, Subject.code, Subject.id)
             .join(Subject, Paper.subject_id == Subject.id)
@@ -266,7 +284,7 @@ def _study_streak(session, user_id: int) -> dict:
 
 
 @router.get("/calendar")
-def calendar(user=Depends(current_user), session: Session = Depends(get_session)):
+def calendar(track: str | None = None, user=Depends(current_user), session: Session = Depends(get_session)):
     """40 天冲刺日历：考试日倒排的学习阶段 + 每日完成情况。"""
     from datetime import date as DateType, timedelta
 
@@ -325,12 +343,16 @@ def calendar(user=Depends(current_user), session: Session = Depends(get_session)
 
 
 @router.get("/trends")
-def trends(user=Depends(current_user), session: Session = Depends(get_session)):
+def trends(
+    track: str | None = None,
+    user=Depends(current_user),
+    session: Session = Depends(get_session),
+):
     """模考成绩趋势 + 过线概率（按科目）。"""
     days_left = (date.fromisoformat(settings.exam_date) - datetime.now().astimezone().date()).days
     by_sub = _estimate_scores(session, user.id)
     out = {"days_left": days_left, "subjects": {}}
-    for code in _track_subject_codes(session):
+    for code in _track_subject_codes(session, track):
         series = by_sub.get(code) or []
         ests = [x["estimate"] for x in series]
         out["subjects"][code] = {

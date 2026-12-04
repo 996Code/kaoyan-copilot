@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, or_, true, false
 from sqlalchemy.orm import Session
 
 from app.core.auth import current_user
@@ -71,6 +71,19 @@ def _card_payload(session: Session, row: ReviewCard) -> dict:
     }
 
 
+def _wrong_track_filter(session, track: str | None):
+    """错题卡按考试域过滤：返回 ref_id 子查询；track 为空/考研域（全部错题都是考研）返回 None 不过滤。
+
+    高项域错题卡 ref_id 指向 gaoxiang 科目的题目；考研域错题同理。"""
+    if not track:
+        return None
+    from app.models import Module, Question, Subject
+
+    return select(Question.id).join(Module, Question.module_id == Module.id).join(
+        Subject, Module.subject_id == Subject.id
+    ).where(Subject.track == track)
+
+
 def _scoped(session: Session, user_id: int):
     return select(ReviewCard).where(ReviewCard.user_id == user_id)
 
@@ -79,26 +92,45 @@ def _scoped(session: Session, user_id: int):
 def queue(
     limit: int = 30,
     card_type: str | None = None,
+    track: str | None = None,
     user: User = Depends(current_user),
     session: Session = Depends(get_session),
 ):
     now = datetime.now(timezone.utc)
+    # 错题卡按考试域过滤（word/knowledge 卡是考研域专属，天然无高项数据）
+    wrong_filter = _wrong_track_filter(session, track)
     stmt = _scoped(session, user.id).where(ReviewCard.due <= now)
     if card_type:
         stmt = stmt.where(ReviewCard.card_type == card_type)
+        if card_type == "wrong_question" and wrong_filter is not None:
+            stmt = stmt.where(ReviewCard.ref_id.in_(wrong_filter))
+    elif track == "gaoxiang":
+        # 高项域：只有本域错题卡（单词/知识卡是考研域专属）
+        stmt = stmt.where(ReviewCard.card_type == "wrong_question")
+        if wrong_filter is not None:
+            stmt = stmt.where(ReviewCard.ref_id.in_(wrong_filter))
+    elif wrong_filter is not None:
+        # 考研域：单词/知识卡全保留，错题卡只留本域
+        stmt = stmt.where(
+            or_(
+                ReviewCard.card_type != "wrong_question",
+                ReviewCard.ref_id.in_(wrong_filter),
+            )
+        )
     stmt = stmt.order_by(ReviewCard.due).limit(min(limit, 100))
     rows = session.scalars(stmt).all()
     payloads = [_card_payload(session, r) for r in rows]
 
     due_counts = {"wrong_question": 0, "word": 0, "knowledge": 0}
     for ct in due_counts:
-        due_counts[ct] = len(
-            session.scalars(
-                _scoped(session, user.id).where(
-                    ReviewCard.due <= now, ReviewCard.card_type == ct
-                )
-            ).all()
+        cstmt = _scoped(session, user.id).where(
+            ReviewCard.due <= now, ReviewCard.card_type == ct
         )
+        if ct == "wrong_question" and wrong_filter is not None:
+            cstmt = cstmt.where(ReviewCard.ref_id.in_(wrong_filter))
+        if track == "gaoxiang" and ct != "wrong_question":
+            cstmt = cstmt.where(false())
+        due_counts[ct] = len(session.scalars(cstmt).all())
     return {
         "cards": [p for p in payloads if not p.get("missing")],
         "due_counts": due_counts,

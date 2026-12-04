@@ -23,11 +23,13 @@ const resumeInfo = ref(null) // 练习断点（未做完的会话）
 
 onMounted(async () => {
   try {
-    plan.value = await api('/api/plan/today')
+    // 看板按当前考试类别出数（薄弱/模考建议/趋势都随 track）
+    const tq = 'track=' + getTrack()
+    plan.value = await api('/api/plan/today?' + tq)
     history.value = await api('/api/exams/history')
-    trends.value = await api('/api/plan/trends')
+    trends.value = await api('/api/plan/trends?' + tq)
     if (hasTrends.value) dataTab.value = 'trend'
-    calendar.value = await api('/api/plan/calendar')
+    calendar.value = await api('/api/plan/calendar?' + tq)
   } catch (e) {
     error.value = e.message
   }
@@ -65,7 +67,8 @@ const sortedModules = computed(() =>
   <div class="page">
     <!-- 任务头 -->
     <div class="m-hero">
-      <div class="mh-num">{{ plan?.days_left ?? '—' }}<small>天</small></div>
+      <div v-if="!isGaoxiang" class="mh-num">{{ plan?.days_left ?? '—' }}<small>天</small></div>
+      <div v-else class="mh-num" style="font-size:30px; letter-spacing:2px">高项</div>
       <div class="mh-text">
         <b>距 2027 考研初试</b>
         <span class="mh-sub">{{ isGaoxiang ? '目标 综合知识 45 分及格' : '管综目标 120 · 英二目标 55' }}</span>
@@ -156,7 +159,7 @@ const sortedModules = computed(() =>
     </div>
 
     <!-- 冲刺日历 -->
-    <div v-if="calendar && calendar.days" class="cal panel" style="margin-bottom:12px">
+    <div v-if="!isGaoxiang && calendar && calendar.days" class="cal panel" style="margin-bottom:12px">
       <div class="panel-h"><b>冲刺日历</b>
         <span class="cal-hint muted">{{ calendar.days_left }}天后考试</span>
       </div>

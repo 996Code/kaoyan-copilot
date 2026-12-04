@@ -49,6 +49,13 @@ const KAOKAO_PACKS = [
   { label: '英二阅读', subject: 'en2', module: 'reading' },
 ]
 const isGaoxiang = computed(() => getTrack() === 'gaoxiang')
+const moduleName = (code) => {
+  for (const sub of subjects.value) {
+    const m = (sub.modules || []).find((x) => x.code === code)
+    if (m) return m.name
+  }
+  return code
+}
 const PACKS = computed(() => {
   const base = isGaoxiang.value
     ? (subjects.value[0]?.modules || []).slice(0, 6).map((m) => ({ label: m.name, subject: subjects.value[0]?.code, module: m.code }))
@@ -107,7 +114,7 @@ function saveCheckpoint() {
     stats: { ...stats },
     answers: JSON.parse(JSON.stringify(givenAnswers)),
     results: JSON.parse(JSON.stringify(checkedMap)),
-    label: favoriteOnly.value ? '收藏题' : `${moduleCode.value} · ${count.value} 题`,
+    label: favoriteOnly.value ? '收藏题' : `${moduleName(moduleCode.value)} · ${count.value} 题`,
     savedAt: Date.now(),
   })
 }

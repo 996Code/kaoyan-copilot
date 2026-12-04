@@ -170,10 +170,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <!-- 总览 -->
     <template v-if="!active">
       <div class="kb-head">
-        <h1 class="page-h2">知识速成卡</h1>
-        <span class="sub">公式 / 技法 / 谬误 / 句型，标记熟悉度即进 FSRS 复习队列</span>
+        <h1 class="page-h2">{{ isGaoxiang ? '考点掌握' : '知识速成卡' }}</h1>
+        <span class="sub">{{ isGaoxiang ? '按教程考点统计正确率，薄弱在前 · 点考点直达待巩固错题' : '公式 / 技法 / 谬误 / 句型，标记熟悉度即进 FSRS 复习队列' }}</span>
       </div>
-      <div class="page-seg" role="group" aria-label="知识板块">
+      <div v-if="!isGaoxiang" class="page-seg" role="group" aria-label="知识板块">
       <n-button v-if="!isGaoxiang" size="small" :aria-pressed="pageTab === 'cards'" :type="pageTab === 'cards' ? 'primary' : 'default'" @click="pageTab = 'cards'">知识卡片</n-button>
       <n-button size="small" :aria-pressed="pageTab === 'kp'" :type="pageTab === 'kp' ? 'primary' : 'default'" @click="pageTab = 'kp'">考点掌握</n-button>
       <n-button v-if="!isGaoxiang" size="small" :aria-pressed="pageTab === 'writing'" :type="pageTab === 'writing' ? 'primary' : 'default'" @click="pageTab = 'writing'">写作模板</n-button>
