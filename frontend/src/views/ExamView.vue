@@ -120,7 +120,13 @@ async function saveNow() {
 /* ---------- 当前题目 ---------- */
 const item = computed(() => flat.value[current.value] || null)
 const answeredCount = computed(() => flat.value.filter((it) => answers[String(it.q.id)] != null && answers[String(it.q.id)] !== '').length)
-const sectionName = computed(() => (item.value ? sections.value[item.value.sectionIndex]?.name : ''))
+const sectionName = computed(() => {
+  const name = item.value ? sections.value[item.value.sectionIndex]?.name : ''
+  if (!name) return ''
+  // 卷名已含分区名（高项卷如「2023年上半年 案例分析」+ 分区「案例分析」）→ 不重复展示
+  if (paper.value?.name && paper.value.name.indexOf(name) >= 0) return ''
+  return name
+})
 
 const clozeBlanks = computed(() => {
   // 完形：题号 -> 字母
