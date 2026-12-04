@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { NButton, NCard, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
 import { api } from '../api'
+import { subjectLabel, subjectsForTrack } from '../track.js'
 
 // embedded=true 时作为子页嵌入（如真题模考页的「模考记录」页签），不渲染外层页面壳
 const props = defineProps({ embedded: { type: Boolean, default: false } })
@@ -23,7 +24,11 @@ onMounted(async () => {
     subs.forEach((sub, i) => {
       for (const p of paperLists[i]) papers.value[p.id] = { ...p, subject_code: sub.code }
     })
-    records.value = hist
+    // 模考记录按当前考试域过滤（切域只看本域的记录）
+    records.value = hist.filter((r) => {
+      const code = r.subject_code || papers.value[r.paper_id]?.subject_code
+      return code && subs.some((x) => x.code === code)
+    })
   } catch (e) {
     message.error(e.message)
   } finally {
