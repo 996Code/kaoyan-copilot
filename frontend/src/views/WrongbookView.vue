@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   NButton, NCard, NEmpty, NSelect, NSpin, NTag, useMessage,
 } from 'naive-ui'
@@ -9,6 +9,7 @@ import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
+import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
 import { useRoute } from 'vue-router'
 
 const message = useMessage()
@@ -118,6 +119,8 @@ function goto(i) {
   idx.value = i
   showNav.value = false
   window.scrollTo({ top: 0 })
+  // 阅读双区：换题后题目区回顶，材料区位置不动
+  nextTick(() => document.querySelector('.reading-flow .rf-q')?.scrollTo({ top: 0 }))
 }
 
 async function toggleMastered(it) {
@@ -229,7 +232,12 @@ onBeforeUnmount(() => {
     <div v-if="loading" style="display:flex;justify-content:center;padding:80px 0"><n-spin size="large" /></div>
     <div v-else-if="loadError" class="error-state" role="alert">{{ loadError }} <n-button @click="load">重试错题加载</n-button></div>
     <n-empty v-else-if="!items.length" description="这个视图下没有错题——要么你很强，要么还没开始做题"
-      style="margin:60px 0" />
+      style="margin:60px 0">
+      <template #extra>
+        <!-- 带筛选时落在空态（如上次停在没有错题的模块/已消灭）给一个直接出口 -->
+        <n-button v-if="moduleFilter || kpFilter || showMastered" size="small" @click="showMastered = false; moduleFilter = null; kpFilter = null">查看全部待巩固错题</n-button>
+      </template>
+    </n-empty>
 
     <template v-else-if="item">
       <!-- 答题卡面板（多题时呼出） -->
@@ -277,10 +285,22 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <!-- 阅读题（含新题型）：材料/题目双区；桌面选择题另起材料左/题目右双栏 -->
+        <div v-if="isMatFlowGroup(groupOf(item))" class="reading-flow"
+          :class="{ 'desk-2col': isChoiceReadingGroup(groupOf(item)) }">
+          <GroupMaterial :key="item.question.id" :group="groupOf(item)" />
+          <div class="rf-q">
+            <QuestionItem :key="item.question.id" :q="item.question" :model-value="item.last_answer" mode="review"
+              :result="{ your_answer: item.last_answer, correct_answer: item.question.answer }"
+              :shared-options="item.question.group_options" />
+          </div>
+        </div>
+        <template v-else>
         <GroupMaterial v-if="groupOf(item)" :key="item.question.id" :group="groupOf(item)" />
         <QuestionItem :key="item.question.id" :q="item.question" :model-value="item.last_answer" mode="review"
           :result="{ your_answer: item.last_answer, correct_answer: item.question.answer }"
           :shared-options="item.question.group_options" />
+        </template>
 
         <div class="verdict muted">
           我答：<b class="bad">{{ item.last_answer ?? '未答' }}</b>

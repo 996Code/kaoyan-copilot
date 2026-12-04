@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { NButton, NCard, NEmpty, NSpin, NTag, useDialog } from 'naive-ui'
 import { api } from '../api'
@@ -7,6 +7,7 @@ import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
+import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
 
 const props = defineProps({ examId: { type: String, required: true } })
 const router = useRouter()
@@ -40,6 +41,8 @@ function goto(i) {
   idx.value = i
   showNav.value = false
   window.scrollTo({ top: 0 })
+  // 阅读双区：换题后题目区回顶，材料区位置不动
+  nextTick(() => document.querySelector('.reading-flow .rf-q')?.scrollTo({ top: 0 }))
 }
 
 async function doGrade(q) {
@@ -101,7 +104,7 @@ const totalScore = computed(() => {
   return Math.round(((exam.value.objective_score || 0) + (exam.value.subjective_score || 0)) * 10) / 10
 })
 
-onMounted(async () => {
+async function boot() {
   try {
     const data = await api(`/api/exams/${Number(props.examId)}`)
     if (data.exam.status !== 'submitted') {
@@ -112,6 +115,8 @@ onMounted(async () => {
     paper.value = data.paper
     results.value = data.results || {}
     answers.value = data.answers || {}
+    idx.value = 0
+    showNav.value = false
     if (['pending', 'grading'].includes(data.exam.grading_status)) startGradePoll()
     else maybeAutoGrade()
   } catch (e) {
@@ -120,6 +125,23 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
+}
+
+onMounted(boot)
+
+// 路由参数变化（同组件复用，如从 /report/13 切到 /report/7）：停掉旧的批改轮询、
+// 清空状态后重新载入，否则会继续显示上一份报告（onMounted 只跑一次）。
+watch(() => props.examId, async (val, old) => {
+  if (old === undefined || val === old) return
+  stopGradePoll()
+  loading.value = true
+  exam.value = null
+  paper.value = null
+  results.value = {}
+  answers.value = {}
+  idx.value = 0
+  showNav.value = false
+  await boot()
 })
 
 onBeforeUnmount(stopGradePoll)
@@ -159,6 +181,8 @@ const sectionStats = computed(() =>
 
 const duration = computed(() => {
   if (!exam.value?.submitted_at) return '-'
+  // 超时收卷（含挂机跨天被自动交卷）时实际耗时无参考价值，展示卷面规定时长
+  if (exam.value.overtime && exam.value.duration_minutes) return `${exam.value.duration_minutes}min（超时）`
   const ms = new Date(exam.value.submitted_at) - new Date(exam.value.started_at)
   const m = Math.round(ms / 60000)
   const h = Math.floor(m / 60)
@@ -310,11 +334,23 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
           </span>
         </div>
 
+        <!-- 阅读题（含新题型）：材料/题目双区；桌面选择题另起材料左/题目右双栏 -->
+        <div v-if="isMatFlowGroup(currentItem.group)" class="reading-flow"
+          :class="{ 'desk-2col': isChoiceReadingGroup(currentItem.group) }">
+          <GroupMaterial :group="currentItem.group" />
+          <div class="rf-q">
+            <QuestionItem :q="currentItem.q" :model-value="answers[String(currentItem.q.id)]" mode="review"
+              :result="{ your_answer: results[String(currentItem.q.id)]?.your_answer, correct_answer: currentItem.q.answer }"
+              :shared-options="currentItem.group?.options" />
+          </div>
+        </div>
+        <template v-else>
         <GroupMaterial v-if="currentItem.group" :group="currentItem.group" />
 
         <QuestionItem :q="currentItem.q" :model-value="answers[String(currentItem.q.id)]" mode="review"
           :result="{ your_answer: results[String(currentItem.q.id)]?.your_answer, correct_answer: currentItem.q.answer }"
           :shared-options="currentItem.group?.options" />
+        </template>
 
         <div class="verdict">
           <div v-if="currentItem.q.qtype === 'single_choice'">

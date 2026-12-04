@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   NButton, NCard, NSelect, NSpin, NTag, useMessage,
@@ -10,6 +10,7 @@ import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
+import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
 import PapersView from './PapersView.vue'
 import HistoryView from './HistoryView.vue'
 import AiPaperGen from './AiPaperGen.vue'
@@ -24,7 +25,12 @@ const TABS = [
   { key: 'ai', label: 'AI 模拟卷' },
   { key: 'record', label: '模考记录' },
 ]
-const pageTab = ref(['papers', 'record'].includes(route.query.tab) ? route.query.tab : 'special')
+const TAB_KEYS = ['special', 'papers', 'ai', 'record']
+const pageTab = ref(TAB_KEYS.includes(route.query.tab) ? route.query.tab : 'special')
+// 深链 ?tab=papers|ai|record 切换时同步页签（如从首页/知识卡片跳转带参数）
+watch(() => route.query.tab, (t) => {
+  if (TAB_KEYS.includes(t)) pageTab.value = t
+})
 
 const subjects = ref([])
 const subject = ref('gz199')
@@ -117,6 +123,10 @@ async function start() {
     stats.done = 0
     stats.correct = 0
     if (!questions.value.length) message.warning('没有符合条件的题目')
+    else setTimeout(() => {
+      // 题目区滚到视口顶部：筛选项不占首屏，阅读双区即刻满屏可见
+      document.querySelector('.pstats')?.scrollIntoView({ block: 'start' })
+    }, 0)
   } catch (e) {
     if (e.status === 401) return
     loadError.value = e.message
@@ -152,6 +162,18 @@ function next() {
     return
   }
   current.value += 1
+  myAnswer.value = null
+  checked.value = null
+  // 阅读双区：换题后题目区回顶，材料区位置不动
+  nextTick(() => document.querySelector('.reading-flow .rf-q')?.scrollTo({ top: 0 }))
+}
+
+// 做题中：顶部（页签+筛选表单）整体收起，页面不整体滚动，只剩题面
+const topCollapsed = computed(() => pageTab.value === 'special' && started.value && !finished.value)
+function exitSession() {
+  if (submitting.value || loading.value) return
+  started.value = false
+  questions.value = []
   myAnswer.value = null
   checked.value = null
 }
@@ -223,8 +245,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div class="page">
-    <!-- 页签：专项练习 / 真题模考 / 模考记录（做题三入口归纳于一页） -->
+  <div class="page" :class="{ 'session-on': topCollapsed }">
+    <!-- 页签：专项练习 / 真题模考 / 模考记录（做题三入口归纳于一页）；做题中移动端整条收起 -->
     <div class="page-seg" role="group" aria-label="练习板块">
       <n-button v-for="t in TABS" :key="t.key" size="small" :aria-pressed="pageTab === t.key"
         :type="pageTab === t.key ? 'primary' : 'default'" @click="pageTab = t.key">{{ t.label }}</n-button>
@@ -239,7 +261,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <h2 class="page-h2" style="margin:2px 0 4px">专项练习</h2>
     <p class="muted pf-sub" style="margin:0 0 14px">按模块/年份抽题，即答即判，错题自动进错题记录</p>
 
-    <n-card :bordered="false" style="border-radius:14px; margin-bottom:16px">
+    <n-card class="filters-card" :bordered="false" style="border-radius:14px; margin-bottom:16px">
       <div class="packs">
         <span class="packs-label muted">专项包：</span>
         <n-button v-for="pk in PACKS" :key="pk.label" size="small" :disabled="loading || submitting || !subjects.length"
@@ -273,15 +295,44 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <span :style="stats.done ? '' : 'opacity:.4'">
           正确率 {{ stats.done ? Math.round((stats.correct / stats.done) * 100) : 0 }}%（{{ stats.correct }}/{{ stats.done }}）
         </span>
+        <button type="button" class="exit-session" @click="exitSession">重选</button>
       </div>
 
       <div class="practice-card">
+        <!-- 阅读题（含新题型）：移动端双区；桌面选择题双栏（材料左/选项右）。确认按钮并入题区 -->
+        <div v-if="isMatFlowGroup(group)" class="reading-flow fit" :class="{ 'desk-2col': isChoiceReadingGroup(group) }"
+          style="--rf-chrome: 190px; --rf-desk-chrome: 232px">
+          <GroupMaterial :key="item.group_id ?? item.id" :group="group" />
+          <div class="rf-q" :inert="submitting">
+            <QuestionItem :key="item.id" :q="item" v-model="myAnswer" :mode="checked ? 'review' : 'take'"
+              :result="checked ? { your_answer: myAnswer, correct_answer: checked.correct_answer } : null"
+              :shared-options="group?.options" retap-submit @confirm="check" />
+            <div class="p-actions" v-if="checked || item.qtype !== 'single_choice'">
+              <n-button v-if="!checked" type="primary" :loading="submitting" :disabled="submitting || myAnswer == null || myAnswer === ''" @click="check">
+                确认答案
+              </n-button>
+              <n-button v-else type="primary" @click="next">{{ current === questions.length - 1 ? '完成本组' : '下一题 →' }}</n-button>
+            </div>
+          </div>
+        </div>
+        <template v-else>
         <GroupMaterial v-if="group" :key="item.group_id ?? item.id" :group="group" />
         <div :inert="submitting">
         <QuestionItem :key="item.id" :q="item" v-model="myAnswer" :mode="checked ? 'review' : 'take'"
           :result="checked ? { your_answer: myAnswer, correct_answer: checked.correct_answer } : null"
-          :shared-options="group?.options" />
+          :shared-options="group?.options" retap-submit @confirm="check" />
         </div>
+
+        <div class="p-actions" v-if="checked || item.qtype !== 'single_choice'">
+          <span class="kbd-hint">
+            <kbd>A</kbd>-<kbd>E</kbd> 选题 · <kbd>Enter</kbd> {{ checked ? '下一题' : '确认' }}
+          </span>
+          <n-button v-if="!checked" type="primary" :loading="submitting" :disabled="submitting || myAnswer == null || myAnswer === ''" @click="check">
+            确认答案
+          </n-button>
+          <n-button v-else type="primary" @click="next">{{ current === questions.length - 1 ? '完成本组' : '下一题 →' }}</n-button>
+        </div>
+        </template>
 
         <div v-if="checked" class="feedback">
           <div class="fb-line">
@@ -300,16 +351,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <AiPanel :key="item.id" :endpoint="`/api/ai/explain/${item.id}?student_answer=${encodeURIComponent(String(myAnswer ?? ''))}`"
             label="AI 讲解本题" />
         </div>
-
-        <div class="p-actions">
-          <span class="kbd-hint">
-            <kbd>A</kbd>-<kbd>E</kbd> 选题 · <kbd>Enter</kbd> {{ checked ? '下一题' : '确认' }}
-          </span>
-          <n-button v-if="!checked" type="primary" :loading="submitting" :disabled="submitting || myAnswer == null || myAnswer === ''" @click="check">
-            确认答案
-          </n-button>
-          <n-button v-else type="primary" @click="next">{{ current === questions.length - 1 ? '完成本组' : '下一题 →' }}</n-button>
-        </div>
       </div>
     </template>
     </template>
@@ -327,11 +368,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 .finish-card { padding:28px 18px; text-align:center; }
 .packs { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
 .packs-label { font-size:12px; }
+.exit-session { display: inline-flex; align-items: center; margin-left: auto; border: none; background: transparent;
+  color: var(--blue); font-size: 12px; padding: 0 2px; cursor: pointer; }
+/* 做题中（含桌面）：顶部页签+筛选表单整块收起，进入沉浸刷题；清双重底部留白（page + shell tabbar） */
+.page.session-on .page-seg, .page.session-on .filters-card { display: none; }
+.page.session-on { padding-bottom: 0; }
 @media (max-width: 768px) {
   .pf-sub, .packs-label { display:none; }
   .vb-head h2, h2 { margin-top: 12px; }
   .practice-card { padding: 14px; }
-  .pstats { font-size: 12px; gap: 12px; }
+  .pstats { font-size: 12px; gap: 12px; align-items: center; scroll-margin-top: 58px; }
+  /* 阅读双区：确认/下一题按钮紧凑右对齐，紧贴选项 */
+  .reading-flow .p-actions { margin-top: 10px; justify-content: flex-end; }
+  .reading-flow .p-actions .n-button { min-height: 40px; }
 }
 .pstats { display: flex; flex-wrap:wrap; gap: 18px; font-size: 13px; color: var(--t3); margin-bottom: 10px; }
 .practice-card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }

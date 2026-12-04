@@ -1,10 +1,11 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { NButton, NModal, NSpin, useDialog, useMessage } from 'naive-ui'
 import { api } from '../api'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
+import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
 
 const props = defineProps({ paperId: { type: String, required: true } })
 const route = useRoute()
@@ -114,12 +115,18 @@ const clozeBlanks = computed(() => {
 })
 
 const isReadingSplit = computed(() => item.value?.group && ['reading'].includes(item.value.group.gtype))
+// 阅读类（含新题型/翻译）：移动端进「材料/题目」双区
+const isMatFlow = computed(() => isMatFlowGroup(item.value?.group))
+// 选择题阅读组：桌面「材料左 / 选项右」双栏（主观题不双栏，保持整宽堆叠）
+const isChoiceReading = computed(() => isChoiceReadingGroup(item.value?.group))
 
 function goto(i) {
   if (i < 0 || i >= flat.value.length) return
   current.value = i
   showCard.value = false
   window.scrollTo({ top: 0 })
+  // 阅读双区：切题后题目区回顶（材料区保持原位，正是要避免"滚来滚去"）
+  nextTick(() => document.querySelector('.reading-flow .q-pane')?.scrollTo({ top: 0 }))
 }
 function jumpNumber(number) {
   const idx = flat.value.findIndex((it) => it.q.number === number)
@@ -182,9 +189,7 @@ async function doSubmit(auto = false) {
   }
 }
 
-onMounted(async () => {
-  window.addEventListener('keydown', onKey)
-  clockTimer = setInterval(tick, 1000)
+async function boot() {
   try {
     await load()
     tick()
@@ -192,6 +197,26 @@ onMounted(async () => {
     if (e.status === 401) return
     dialog.error({ title: '加载失败', content: String(e.message || e) })
   }
+}
+
+onMounted(async () => {
+  window.addEventListener('keydown', onKey)
+  clockTimer = setInterval(tick, 1000)
+  await boot()
+})
+
+// 路由参数变化（同组件复用，如从 /exam/89 切到 /exam/87）：重置状态并重新载入，
+// 否则会继续显示上一张卷子（onMounted 只跑一次）。
+watch(() => props.paperId, async (val, old) => {
+  if (old === undefined || val === old) return
+  loading.value = true
+  Object.keys(answers).forEach((k) => delete answers[k])
+  exam.value = null
+  paper.value = null
+  flat.value = []
+  sections.value = []
+  current.value = 0
+  await boot()
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
@@ -228,14 +253,40 @@ onBeforeUnmount(() => {
         <span role="status" :class="{ 'save-failed': saveFailed }">{{ saveFailed ? '保存失败，请重试' : saving ? '保存中' : savedAt ? '已保存' : '自动保存' }}</span>
       </div>
       <div class="exam-body">
-        <!-- 题目区 -->
-        <div class="q-area">
-          <!-- 分区说明 -->
+        <!-- 顶部信息行：左＝分区说明，右＝答题卡（桌面默认收成一枚按钮，点开向下弹出题号网格）；
+             移动端答题卡仍是底部抽屉（见 .card-fab / .anscard-close） -->
+        <div class="exam-head-row">
           <div v-if="sections[item.sectionIndex]?.instructions" class="section-instr muted">
             {{ sections[item.sectionIndex].instructions }}
           </div>
+          <aside class="anscard-pane" :class="{ open: showCard }">
+            <button type="button" class="anscard-head" :aria-expanded="showCard" @click="showCard = !showCard">
+              <span class="ah-title">答题卡</span>
+              <span class="ah-prog">已答 {{ answeredCount }}/{{ flat.length }}</span>
+              <span class="ah-caret" :class="{ open: showCard }">▾</span>
+            </button>
+            <div class="anscard-close" @click="showCard = false">收起 ✕</div>
+            <div class="anscard-body">
+              <template v-for="(sec, si) in sections" :key="sec.id">
+                <div class="section-title">{{ sec.name }}</div>
+                <div class="anscard">
+                  <template v-for="(it, idx) in flat" :key="it.q.id">
+                    <div v-if="it.sectionIndex === si" class="cell"
+                      :class="{ answered: answers[String(it.q.id)] != null && answers[String(it.q.id)] !== '', current: idx === current }"
+                      @click="goto(idx)">{{ it.q.number }}</div>
+                  </template>
+                </div>
+              </template>
+              <div class="muted anscard-legend">深色＝已作答 · 橙框＝当前题</div>
+            </div>
+          </aside>
+        </div>
 
-          <div :class="isReadingSplit ? 'split reading-split' : ''">
+        <!-- 题目区 -->
+        <div class="q-area">
+          <!-- 阅读题：桌面双栏（选择题）/ 移动端上下双区（题区自适应、材料吃剩余；新题型仅移动端双区） -->
+          <div :class="[isMatFlow ? 'reading-flow fit' : '', isChoiceReading ? 'desk-2col' : '', isReadingSplit ? 'split reading-split' : '']"
+            :style="isMatFlow ? '--rf-chrome: 275px; --rf-desk-chrome: 170px' : null">
             <!-- 共享材料 -->
             <div v-if="item.group" class="material-pane">
               <GroupMaterial :key="item.group.id" :group="item.group" :blanks="clozeBlanks"
@@ -257,25 +308,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
-
-        <!-- 答题卡 -->
-        <aside class="anscard-pane" :class="{ open: showCard }">
-          <div class="anscard-close" @click="showCard = false">收起 ✕</div>
-          <div class="anscard-title">答题卡</div>
-          <template v-for="(sec, si) in sections" :key="sec.id">
-            <div class="section-title">{{ sec.name }}</div>
-            <div class="anscard">
-              <template v-for="(it, idx) in flat" :key="it.q.id">
-                <div v-if="it.sectionIndex === si" class="cell"
-                  :class="{ answered: answers[String(it.q.id)] != null && answers[String(it.q.id)] !== '', current: idx === current }"
-                  @click="goto(idx)">{{ it.q.number }}</div>
-              </template>
-            </div>
-          </template>
-          <div class="muted" style="font-size:12px; margin-top:12px">
-            深色＝已作答 · 橙框＝当前题
-          </div>
-        </aside>
       </div>
 
       <!-- 交卷确认 -->
@@ -310,24 +342,50 @@ onBeforeUnmount(() => {
 .autosave { font-size: 12px; }
 .progress { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .exam-progress-line { display: none; }
-.exam-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px;
-  max-width: 1440px; margin: 0 auto; padding: 20px; }
-.section-instr { font-size: 13px; padding: 8px 12px; background: var(--bg); border-radius: var(--r-btn); margin-bottom: 12px; }
+.exam-body { display: block; max-width: 1440px; margin: 0 auto; padding: 20px 20px 16px; }
+/* 顶部信息行：左＝分区说明（吃满剩余宽），右＝答题卡（收成一枚胶囊按钮） */
+.exam-head-row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.section-instr { flex: 1; min-width: 0; font-size: 13px; padding: 8px 12px; background: var(--bg);
+  border-radius: var(--r-btn); margin: 0; }
 .material-pane, .q-pane, .q-area { min-width: 0; }
-.reading-split { align-items: start; }
+.reading-split { align-items: stretch; }
 .q-nav { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 18px; }
-.anscard-pane { position: sticky; top: 84px; align-self: start; max-height: calc(100dvh - 100px); overflow: auto;
-  border: 1px solid var(--line); border-radius: var(--r-card); padding: 14px; background: var(--bg); }
-.anscard-title { font-weight: 700; margin-bottom: 4px; }
-.anscard-close, .card-fab, .card-backdrop { display: none; }
+
+/* 答题卡：桌面收成右侧胶囊；点开向下弹出题号网格浮层（不挤压正文高度）
+   margin-left:auto 保证该分区没有 instructions 时也靠右（否则会贴左边，浮层错位） */
+.anscard-pane { position: relative; flex: none; margin-left: auto; border: 1px solid var(--line);
+  border-radius: var(--r-btn); background: var(--bg); }
+.anscard-head { display: flex; align-items: center; gap: 8px; min-height: 38px;
+  padding: 0 12px; border: none; border-radius: var(--r-btn); background: transparent; cursor: pointer;
+  font-size: 13px; color: var(--t1); text-align: left; white-space: nowrap; }
+.anscard-head:hover { background: var(--card-hover); }
+.ah-title { font-weight: 700; flex: none; }
+.ah-prog { color: var(--t3); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ah-caret { color: var(--t3); font-size: 12px; transition: transform .18s ease; }
+.ah-caret.open { transform: rotate(180deg); }
+.anscard-body { display: none; position: absolute; right: 0; top: calc(100% + 6px); z-index: 30;
+  width: 460px; max-width: 72vw; padding: 10px 14px 14px; max-height: 62dvh; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--r-card); background: var(--card);
+  box-shadow: var(--shadow-pop); }
+.anscard-pane.open { z-index: 31; }
+.anscard-pane.open .anscard-body { display: block; }
+.anscard-legend { font-size: 12px; margin-top: 12px; }
+.anscard-title, .anscard-close, .card-fab, .card-backdrop { display: none; }
 @media (max-width: 980px) {
-  .exam-body { grid-template-columns: minmax(0, 1fr); padding: 14px; padding-bottom: 150px; }
-  .anscard-pane { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 50;
+  .exam-body { padding: 14px; padding-bottom: 150px; }
+  .exam-head-row { display: block; margin-bottom: 0; }
+  .section-instr { margin-bottom: 12px; }
+  .anscard-pane { position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 50; margin: 0;
     max-height: 68dvh; border-radius: 12px 12px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom));
-    transform: translateY(110%); visibility: hidden; pointer-events: none; transition: transform .2s ease; }
+    transform: translateY(110%); visibility: hidden; pointer-events: none; transition: transform .2s ease;
+    overflow: auto; background: var(--bg); }
   .anscard-pane.open { transform: translateY(0); visibility: visible; pointer-events: auto; }
+  .anscard-head { display: none; }
+  .anscard-body { display: block; position: static; right: auto; top: auto; width: auto;
+    max-height: none; overflow: visible; border-top: none; padding: 14px; box-shadow: none;
+    border: none; background: transparent; }
   .anscard-close { display: block; text-align: right; font-size: 14px; color: var(--blue);
-    padding: 12px 0; cursor: pointer; }
+    padding: 12px 14px 0; cursor: pointer; }
   .card-backdrop { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 49; }
   .card-fab { display: block; position: fixed; right: 14px; bottom: calc(80px + env(safe-area-inset-bottom));
     z-index: 25; min-height: 44px; border: none; border-radius: var(--r-btn); padding: 10px 16px;

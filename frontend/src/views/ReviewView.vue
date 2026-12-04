@@ -8,6 +8,7 @@ import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
 import AppIcon from '../components/AppIcon.vue'
+import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
 
 const message = useMessage()
 
@@ -252,12 +253,24 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           </span>
         </div>
 
+        <!-- 阅读题（含新题型）：材料/题目双区；桌面选择题另起材料左/题目右双栏 -->
+        <div v-if="isMatFlowGroup(groupOf(card))" class="reading-flow"
+          :class="{ 'desk-2col': isChoiceReadingGroup(groupOf(card)) }">
+          <GroupMaterial :key="card.card_id" :group="groupOf(card)" />
+          <div class="rf-q" :inert="submitting">
+            <QuestionItem :key="card.card_id" :q="card.question" v-model="myAnswer" :mode="result ? 'review' : 'take'"
+              :result="result ? { your_answer: myAnswer, correct_answer: result.correct_answer } : null"
+              :shared-options="card.question.group_options" />
+          </div>
+        </div>
+        <template v-else>
         <GroupMaterial v-if="groupOf(card)" :key="card.card_id" :group="groupOf(card)" />
         <div :inert="submitting">
         <QuestionItem :key="card.card_id" :q="card.question" v-model="myAnswer" :mode="result ? 'review' : 'take'"
           :result="result ? { your_answer: myAnswer, correct_answer: result.correct_answer } : null"
           :shared-options="card.question.group_options" />
         </div>
+        </template>
 
         <div v-if="result" class="feedback">
           <n-tag :type="result.correct ? 'success' : 'error'">

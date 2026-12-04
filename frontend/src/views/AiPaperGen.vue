@@ -137,7 +137,7 @@ onBeforeUnmount(stopPolling)
     <h2 class="page-h2" style="margin:2px 0 4px">AI 模拟卷</h2>
     <p class="muted aip-sub" style="margin:0 0 14px">LLM 按真题结构命制新卷，客观题经二次解答校验；交卷自动批改主观题</p>
 
-    <!-- 出卷设置：移动端 2×2 紧凑网格，桌面行式 -->
+    <!-- 出卷设置：桌面/移动端都是 2×2 紧凑网格（科目|卷型 / 难度|定向） -->
     <div class="gen-form panel">
       <div class="fgroup">
         <span class="fg-label muted">科目</span>
@@ -253,6 +253,11 @@ onBeforeUnmount(stopPolling)
 .gen-btn { width: 100%; min-height: 44px; }
 .aip-hint { font-size: 12px; margin: 0; line-height: 1.6; }
 .aip-sub { font-size: 13px; }
+/* 桌面：四个条件排两排（科目|卷型 / 难度|定向），整宽元素跨双列 */
+@media (min-width: 981px) {
+  .gen-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fg-wide, .weak-kps, .gen-btn, .aip-hint { grid-column: 1 / -1; }
+}
 .job-list { display: flex; flex-direction: column; gap: 10px; }
 .job-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; border-radius: 8px; }
 .jc-main { min-width: 0; }

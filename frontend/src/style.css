@@ -115,9 +115,83 @@ textarea.essay:focus { border-color: var(--blue); }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
 @media (max-width: 980px) { .split { grid-template-columns: 1fr; } }
 
+/* 阅读题移动端「双区」：题区按内容自适应高度，材料卡吃剩余空间、内部独立滚
+   （scoped 样式优先级更高，跨组件覆盖需 !important——见错题本抽屉同款坑）
+   注意：内滚区不加 overscroll-behavior:contain——会截断滚动链，题区滚到底后整页"冻住"滚不动 */
+@media (max-width: 768px) {
+  .reading-flow { display: flex; flex-direction: column; gap: 10px; }
+  .reading-flow .rf-q, .reading-flow .q-pane { flex: none; max-height: 56dvh; overflow-y: auto;
+    -webkit-overflow-scrolling: touch; }
+  .reading-flow .gmat { max-height: 38dvh !important; }
+  /* 答题页（练习/模考）：整屏双区，题区高度=内容自适应，材料吃满剩余
+     （材料 pane 自身变 flex 列容器——百分比 height 对 flex item 不可解析，直接用 flex 约束）
+     题区上限 = 双区总高 - 材料最小高(30dvh) - gap，保证内容不溢出容器把页面撑高 */
+  .reading-flow.fit { max-height: calc(100dvh - var(--rf-chrome, 210px)); }
+  .reading-flow.fit .rf-q, .reading-flow.fit .q-pane { max-height: calc(70dvh - var(--rf-chrome, 210px) - 10px); }
+  .reading-flow.fit > .gmat, .reading-flow.fit .material-pane { flex: 1 1 auto; min-height: 30dvh; }
+  .reading-flow.fit > .gmat { max-height: none !important; }
+  .reading-flow.fit .material-pane { display: flex; flex-direction: column; }
+  .reading-flow.fit .material-pane > .gmat { max-height: none !important; flex: 1 1 auto; min-height: 0; }
+  .reading-flow.fit:has(.gmat.folded) { max-height: none; }
+  .reading-flow.fit:has(.gmat.folded) .material-pane { min-height: 0; }
+  /* 题区排版收紧：选项少占行高，材料多留屏 */
+  .reading-flow .opt-row { padding: 8px 10px; margin: 6px 0; }
+  .reading-flow .rf-q .rich, .reading-flow .q-pane .rich { font-size: 15px; line-height: 1.62; }
+  .reading-flow .rf-q .stem-wrap, .reading-flow .q-pane .stem-wrap { margin-bottom: 6px; }
+  .reading-flow .rf-q .p-actions { margin-top: 12px; }
+}
+
 /* 复用：数据行（模块统计等） */
 .stat-bar { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; }
 .stat-bar i { display: block; height: 100%; border-radius: 3px; }
+
+/* ── 桌面阅读题「材料左 / 选项右」双栏（仅选择题；≥981px，移动端走上面的 .reading-flow 双区） ──
+   材料列与题目列各自内部滚动、整屏不整体滚动；选项常驻右侧不随长文滚走。
+   顶部 chrome 高度由各页给 `--rf-desk-chrome`（答题页含顶栏+统计+答题卡横条，取实测值）。 */
+@media (min-width: 981px) {
+  .reading-flow.fit.desk-2col {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 22px;
+    align-items: stretch;
+    max-height: calc(100dvh - var(--rf-desk-chrome, 150px));
+    overflow: hidden;
+  }
+  /* 左：材料列（ExamView 用 .material-pane 包一层，PracticeView 直接是 .gmat） */
+  .reading-flow.fit.desk-2col .material-pane { min-width: 0; min-height: 0;
+    display: flex; flex-direction: column; }
+  .reading-flow.fit.desk-2col .material-pane > .gmat { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .reading-flow.fit.desk-2col > .gmat { min-height: 0; overflow-y: auto; }
+  /* 右：题目列内部滚动 */
+  .reading-flow.fit.desk-2col .q-pane,
+  .reading-flow.fit.desk-2col .rf-q { min-width: 0; min-height: 0; overflow-y: auto; }
+  /* 操作区常驻列底 */
+  .reading-flow.fit.desk-2col .q-nav,
+  .reading-flow.fit.desk-2col .p-actions {
+    position: sticky; bottom: 0; margin-top: 12px; padding: 10px 0;
+    background: linear-gradient(to top, var(--card) 78%, transparent);
+  }
+
+  /* 复习/报告/错题类页面：整页滚动，材料左 / 题目右 静态双栏（不锁视口高度）
+     材料列 sticky 跟随，右侧题目较长时可顺畅往下读，不必来回滚 */
+  .reading-flow.desk-2col:not(.fit) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 22px;
+    align-items: start;
+  }
+  .reading-flow.desk-2col:not(.fit) .material-pane { min-width: 0;
+    position: sticky; top: 76px; max-height: calc(100dvh - 96px); overflow-y: auto; }
+  .reading-flow.desk-2col:not(.fit) > .gmat { min-width: 0; position: sticky; top: 76px;
+    max-height: calc(100dvh - 96px); overflow-y: auto; }
+  .reading-flow.desk-2col:not(.fit) .q-pane,
+  .reading-flow.desk-2col:not(.fit) .rf-q { min-width: 0; }
+
+  /* 锁定视口的答题页：去掉页面底部留白，避免多出几十像素的整页滚动条 */
+  .page:has(.reading-flow.fit) { padding-bottom: 8px; }
+  .exam-page:has(.reading-flow.fit) .exam-body { padding-bottom: 4px; }
+}
 
 @media (max-width: 768px) {
   .page { padding: 12px 14px 40px; }
