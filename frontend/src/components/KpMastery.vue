@@ -1,7 +1,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
-import { NButton, NSpin } from 'naive-ui'
+import { NButton, NSpin, NModal } from 'naive-ui'
 import { api } from '../api'
+import { renderRich } from '../markdown'
 import { subjectLabel, subjectsForTrack } from '../track.js'
 
 // 考点掌握：列出全部考点 + 正确率 + 待巩固错题；点考点跳错题本深链筛选
@@ -13,6 +14,11 @@ const stats = ref([])
 const loading = ref(true)
 
 const subjectName = (c) => subjectLabel(c)
+// 考点内容弹层：点考点先看讲解（LLM 离线预生成），再决定去错题
+const kpView = ref(null)
+function openKp(k) {
+  kpView.value = k
+}
 // 考点路径「A>B」展示成「A › B」，长名靠 title 看全
 const prettyKp = (name) => String(name || '').replace(/>/g, ' › ')
 
@@ -79,8 +85,8 @@ onMounted(init)
     <div v-else-if="ordered.length" class="kp-list">
       <button v-for="k in ordered" :key="k.name" type="button" class="kp-item panel"
         :class="{ fresh: !k.attempted }"
-        :aria-label="`${k.name}，${k.attempted ? `正确率 ${pct(k)}%` : '未作答'}${k.wrong_open ? `，待巩固错题 ${k.wrong_open} 题` : ''}，点击查看错题`"
-        @click="$router.push({ path: '/wrongbook', query: { subject, kp: k.name } })">
+        :aria-label="`${k.name}，${k.attempted ? `正确率 ${pct(k)}%` : '未作答'}，点击查看考点讲解`"
+        @click="openKp(k)">
         <span class="ki-name" :title="k.name">{{ prettyKp(k.name) }}</span>
         <span class="ki-bar"><span class="ki-fill" :class="barClass(k)" :style="{ width: k.attempted ? Math.max(4, pct(k)) + '%' : '0%' }"></span></span>
         <span class="ki-val" :class="{ bad: k.accuracy != null && k.accuracy < 0.5 }">
@@ -94,8 +100,25 @@ onMounted(init)
 
     <p v-else class="muted" style="text-align:center; padding:48px 0">考点数据尚未就绪</p>
     <p class="muted kp-hint" style="font-size:12px; text-align:center; margin:10px 0 0">
-      正确率来自 AI 模拟卷与专项练习的作答 · 点考点查看该考点的待巩固错题
+      正确率来自 AI 模拟卷与专项练习的作答 · 点考点看讲解与该考点的待巩固错题
     </p>
+
+    <!-- 考点讲解弹层 -->
+    <n-modal :show="!!kpView" preset="card" style="max-width:640px"
+      :title="kpView ? prettyKp(kpView.name) : ''" @update:show="(v) => { if (!v) kpView = null }">
+      <div v-if="kpView" class="kp-view">
+        <div v-if="kpView.desc" class="rich" v-html="renderRich(kpView.desc)"></div>
+        <div v-else class="muted" style="padding:8px 0">
+          考点内容生成中，稍后回来看——先去刷这个考点的错题吧。
+        </div>
+        <div style="margin-top:14px; display:flex; gap:10px; justify-content:flex-end">
+          <n-button size="small" @click="kpView = null">关闭</n-button>
+          <n-button size="small" type="primary" @click="$router.push({ path: '/wrongbook', query: { subject, kp: kpView.name } }); kpView = null">
+            错题{{ kpView.wrong_open ? `（${kpView.wrong_open}）` : '' }} ›
+          </n-button>
+        </div>
+      </div>
+    </n-modal>
   </div>
 </template>
 

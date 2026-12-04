@@ -24,7 +24,7 @@ export function setTrack(track) {
 
 /** 科目代号 → 展示名（完整/简短）。高项等新科目回退用后端 name。 */
 export const SUBJECT_LABEL = { gz199: '管综', en2: '英二', gaoxiang: '高项' }
-export const SUBJECT_SHORT = { gz199: '199 管综', en2: '英语二', gaoxiang: '高项综合' }
+export const SUBJECT_SHORT = { gz199: '199 管综', en2: '英语二', gaoxiang: '高项' }
 export function subjectLabel(code) { return SUBJECT_LABEL[code] || code }
 export function subjectShort(code, name) { return SUBJECT_SHORT[code] || name || code }
 

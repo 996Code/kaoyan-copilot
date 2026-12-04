@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import { NButton, NEmpty, NSelect, NSpin, NTag } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
-import { subjectShort, subjectsForTrack } from '../track.js'
+import { getTrack, subjectShort, subjectsForTrack } from '../track.js'
 import HistoryView from './HistoryView.vue'
 import AiPaperGen from './AiPaperGen.vue'
 
@@ -30,13 +30,32 @@ watch(() => route.query.tab, (t) => {
 })
 
 const subjectName = (c) => subjectShort(c, subjectList.value.find((x) => x.code === c)?.name)
-const years = computed(() => (allPapers.value[subject.value] || []).map((p) => p.year))
+const years = computed(() => {
+  const set = [...new Set((allPapers.value[subject.value] || []).map((p) => p.year))]
+  return set.sort((a, b) => b - a)
+})
 const paper = computed(() =>
   (allPapers.value[subject.value] || []).find((p) => p.year === year.value) || null
 )
 // 高项等考试域一年多批次卷：选中年份渲染全部卷卡
 const yearPapers = computed(() =>
   (allPapers.value[subject.value] || []).filter((p) => p.year === year.value)
+)
+// 高项按考试大纲分三块：综合知识 / 案例分析 / 论文（块由卷名判定，chips 过滤）
+const isGaoxiang = getTrack() === 'gaoxiang'
+const blockTab = ref('') // '' 全部
+const BLOCKS = [
+  { key: '综合知识', label: '综合知识' },
+  { key: '案例分析', label: '案例分析' },
+  { key: '论文', label: '论文' },
+]
+function blockOf(name) {
+  if ((name || '').indexOf('案例分析') >= 0) return '案例分析'
+  if ((name || '').indexOf('论文') >= 0) return '论文'
+  return '综合知识'
+}
+const yearPapersFiltered = computed(() =>
+  blockTab.value ? yearPapers.value.filter((p) => blockOf(p.name) === blockTab.value) : yearPapers.value
 )
 
 async function load() {
@@ -112,16 +131,25 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
       <div v-else-if="loadError" class="error-state" role="alert">{{ loadError }} <n-button @click="load">重试试卷加载</n-button></div>
 
       <template v-else-if="subject && paper">
+        <!-- 高项：按考试大纲三块筛选（综合知识/案例分析/论文） -->
+        <div v-if="isGaoxiang" class="block-tabs" role="group" aria-label="试卷分块">
+          <n-button size="small" :type="blockTab === '' ? 'primary' : 'default'" @click="blockTab = ''">全部（{{ yearPapers.length }}）</n-button>
+          <n-button v-for="b in BLOCKS" :key="b.key" size="small" :type="blockTab === b.key ? 'primary' : 'default'" @click="blockTab = b.key">
+            {{ b.label }}（{{ yearPapers.filter((p) => blockOf(p.name) === b.key).length }}）
+          </n-button>
+        </div>
         <!-- 选中年份的试卷卡：考研一年一套，高项一年多批次，全部渲染 -->
-        <div v-for="hp in yearPapers" :key="hp.id" class="paper-hero panel" style="margin-bottom:12px">
+        <div v-if="!yearPapersFiltered.length" class="muted" style="padding:28px 0; text-align:center">
+          {{ year }} 年该考试块暂无收录试卷（源卷录入进度所限），可切换年份或考试块。
+        </div>
+        <div v-for="hp in yearPapersFiltered" :key="hp.id" class="paper-hero panel" style="margin-bottom:12px">
           <div class="ph-year">{{ hp.year }}</div>
           <div class="ph-name">{{ hp.name }}</div>
           <div class="ph-meta muted">
             {{ hp.total_score }} 分 · {{ hp.duration_minutes }} 分钟
             · {{ hp.question_count ?? '—' }} 题
-            <n-tag v-if="hp.question_count != null && hp.total_score != null && hp.question_count < hp.total_score * 0.9"
+            <n-tag v-if="isGaoxiang && hp.question_count != null && hp.total_score != null && hp.question_count < hp.total_score * 0.9"
               size="tiny" type="warning" :bordered="false">源卷收录不全</n-tag>
-            · {{ (subjectList.find((x) => x.code === subject)?.modules || []).map((m) => m.name).join(' + ') }}
           </div>
           <n-button type="primary" size="large" style="margin-top:16px; width:100%"
             @click="$router.push(`/exam/${hp.id}`)">
@@ -148,6 +176,7 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
 .year-field :deep(.n-base-selection) { min-height:44px; }
 .error-state { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:14px 0; }
 .paper-hero .n-button { min-height:44px; }
+.block-tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; }
 .paper-hero { padding: 28px 24px; text-align: center; border-radius: var(--r-card); }
 .ph-year { font-size: 34px; font-weight: 900; color: var(--blue); font-variant-numeric: tabular-nums; line-height: 1; }
 .ph-name { font-size: 15px; margin: 10px 0 4px; font-weight: 600; }

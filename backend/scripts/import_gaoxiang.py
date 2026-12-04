@@ -139,18 +139,28 @@ def main(reset: bool) -> None:
                     synchronize_session=False
                 )
             # 案例组每次导入重建，旧组必须清（否则残留无子题孤儿组）
-            if gx_group_ids:
+            # 以及幂等跑时代清理：无题引用的 case 组（历史 bug 翻倍残留）
+            orphan_groups = session.scalars(
+                select(QuestionGroup.id).where(
+                    *( [QuestionGroup.id.in_(gx_group_ids)] if gx_group_ids else [] ),
+                    ~QuestionGroup.questions.any(),
+                )
+            ).all()
+            if orphan_groups:
+                session.query(QuestionGroup).filter(
+                    QuestionGroup.id.in_(orphan_groups)
+                ).delete(synchronize_session=False)
                 session.query(QuestionGroup).filter(
                     QuestionGroup.id.in_(gx_group_ids)
                 ).delete(synchronize_session=False)
             # 先删 sections（有 FK），再删卷
-            from app.models import PaperSection  # noqa
+            from app.models import PaperSection as _PSDel  # noqa
             old_paper_ids = session.scalars(
                 select(Paper.id).where(Paper.source == "ruankao")
             ).all()
             if old_paper_ids:
                 session.execute(
-                    PaperSection.__table__.delete().where(
+                    _PSDel.__table__.delete().where(
                         PaperSection.paper_id.in_(old_paper_ids)
                     )
                 )
@@ -209,6 +219,22 @@ def main(reset: bool) -> None:
                     ).values(module_id=target.id)
                 )
                 session.query(Module).filter(Module.id == m.id).delete(synchronize_session=False)
+
+        # 清无题引用的案例组（历史组创建未查重导致翻倍的残留）
+        orphan_case = session.scalars(
+            select(QuestionGroup.id).join(
+                Module, QuestionGroup.module_id == Module.id
+            ).join(Subject, Module.subject_id == Subject.id).where(
+                Subject.code == SUBJECT_CODE,
+                QuestionGroup.extra["gtype"].astext == "case",
+                ~QuestionGroup.questions.any(),
+            )
+        ).all()
+        if orphan_case:
+            session.query(QuestionGroup).filter(
+                QuestionGroup.id.in_(orphan_case)
+            ).delete(synchronize_session=False)
+            session.flush()
 
         session.flush()
         print(f"模块 {len(mods)} 个：{list(mods)}")
@@ -318,11 +344,20 @@ def main(reset: bool) -> None:
         case_mod = mods["案例分析"]
         case_n = case_skip = 0
         for c in cases:
+            desc = c.get("description") or ""
+            group = session.scalar(
+                select(QuestionGroup).where(
+                    QuestionGroup.module_id == case_mod.id,
+                    QuestionGroup.title == f"{c.get('term', '')} {c.get('title', '')}".strip()[:120],
+                ).limit(1)
+            )
+            if group is not None:
+                continue  # 组已存在（子题亦按 source_note 查重），幂等跳过
             group = QuestionGroup(
                 module_id=case_mod.id,
                 year=year_of(c.get("term")),
                 title=f"{c.get('term', '')} {c.get('title', '')}".strip()[:120],
-                material=(c.get("description") or "") or None,
+                material=desc or None,
                 extra={"gtype": "case", "ruankao_module": c.get("module")},
             )
             session.add(group)
@@ -374,6 +409,90 @@ def main(reset: bool) -> None:
             essay_n += 1
         session.commit()
         print(f"论文题：新建 {essay_n} · 跳过 {essay_skip}")
+
+        # ---- 案例卷 / 论文卷（高项考试大纲三块之二；主观题交卷走 AI 批改） ----
+        def build_subjective_paper(kind_name, rows_, duration, instr):
+            from app.models import PaperSection as _PS
+            by_term2 = defaultdict(list)
+            for r in rows_:
+                by_term2[r.get("term")].append(r)
+            n_papers = 0
+            for term in sorted(by_term2):
+                pname = f"{term} {kind_name}"
+                if session.scalar(select(Paper).where(Paper.source == "ruankao", Paper.name == pname)):
+                    continue
+                paper = Paper(
+                    name=pname, year=year_of(term), subject_id=subject.id,
+                    duration_minutes=duration, total_score=75, source="ruankao",
+                )
+                session.add(paper)
+                session.flush()
+                sec = _PS(
+                    paper_id=paper.id, module_id=mods["论文写作" if kind_name=="论文" else "案例分析"].id,
+                    name=kind_name, sort=1, instructions=instr,
+                )
+                session.add(sec)
+                session.flush()
+                for sort_i, q in enumerate(sorted(by_term2[term], key=lambda x: x.get("id"))):
+                    qid = qid_by_src.get(f"ruankao:{q['id']}")
+                    if qid is None:
+                        found = find_question(session, f"ruankao:{q['id']}")
+                        qid = found.id if found else None
+                    if qid is None:
+                        continue
+                    session.add(PaperQuestion(question_id=qid, section_id=sec.id, sort=sort_i))
+                n_papers += 1
+            session.commit()
+            return n_papers
+
+        # 案例卷：每案例的子题按 source_note 前缀回查（qid_by_src 只含综合知识题）
+        real_cases = [c for c in cases if c.get("sourceType") == "real"]
+        by_term3 = defaultdict(list)
+        for c in real_cases:
+            by_term3[c.get("term")].append(c)
+        n_case = 0
+        for term in sorted(by_term3):
+            pname = f"{term} 案例分析"
+            if session.scalar(select(Paper).where(Paper.source == "ruankao", Paper.name == pname)):
+                continue
+            paper = Paper(
+                name=pname, year=year_of(term), subject_id=subject.id,
+                duration_minutes=90, total_score=75, source="ruankao",
+            )
+            session.add(paper)
+            session.flush()
+            sec = PaperSection(
+                paper_id=paper.id, module_id=mods["案例分析"].id,
+                name="案例分析", sort=1,
+                instructions="案例分析：阅读背景材料，回答各小问。主观题交卷后可用 AI 批改对照参考答案。",
+            )
+            session.add(sec)
+            session.flush()
+            sort_i = 0
+            for c in sorted(by_term3[term], key=lambda x: x["id"]):
+                subs_db = session.scalars(
+                    select(Question).where(
+                        Question.source_note.like(f"ruankao:{c['id']}-q%")
+                    ).order_by(Question.id)
+                ).all()
+                for sq in subs_db:
+                    session.add(PaperQuestion(question_id=sq.id, section_id=sec.id, sort=sort_i))
+                    sort_i += 1
+            if sort_i == 0:
+                # 一题都没有就不留空卷
+                session.query(Paper).filter(Paper.id == paper.id).delete(synchronize_session=False)
+                session.query(PaperSection).filter(PaperSection.paper_id == paper.id).delete(synchronize_session=False)
+                continue
+            n_case += 1
+        session.commit()
+
+        n_essay = build_subjective_paper(
+            "论文",
+            [e for e in essays if e.get("sourceType") == "real"],
+            120,
+            "论文：从当期试题中任选一题，按规定结构写作。交卷后可用 AI 批改对照写作要点。",
+        )
+        print(f"案例卷：新建 {n_case} 套 · 论文卷：新建 {n_essay} 套")
         print("高项导入完成 ✅")
 
 

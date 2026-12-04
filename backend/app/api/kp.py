@@ -20,6 +20,7 @@ def stats(subject: str, user: User = Depends(current_user), session: Session = D
         select(
             KnowledgePoint.id.label("kp_id"),
             KnowledgePoint.name.label("name"),
+            KnowledgePoint.description.label("desc"),
         )
         .join(Module, KnowledgePoint.module_id == Module.id)
         .join(Subject, Module.subject_id == Subject.id)
@@ -63,6 +64,7 @@ def stats(subject: str, user: User = Depends(current_user), session: Session = D
             func.coalesce(answered.c.attempted, 0),
             func.coalesce(answered.c.correct, 0),
             func.coalesce(wrong_open.c.wrong_open, 0),
+            kp_cols.c.desc,
         )
         .outerjoin(answered, answered.c.kp_id == kp_cols.c.kp_id)
         .outerjoin(wrong_open, wrong_open.c.kp_id == kp_cols.c.kp_id)
@@ -70,12 +72,13 @@ def stats(subject: str, user: User = Depends(current_user), session: Session = D
     ).all()
 
     out = []
-    for name, attempted, correct, wrong in rows:
+    for name, attempted, correct, wrong, desc in rows:
         out.append({
             "name": name,
             "attempted": int(attempted),
             "correct": int(correct),
             "accuracy": round(int(correct) / attempted, 3) if attempted else None,
             "wrong_open": int(wrong),
+            "desc": desc,
         })
     return out
