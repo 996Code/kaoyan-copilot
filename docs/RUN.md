@@ -52,7 +52,7 @@ location ^~ /kaoyan/ {
 ```
 
 线上：https://code.996code.top:99/kaoyan/ 。注意部署时 APP_PREFIX/VITE_BASE 必须成对传（deploy.sh 会把空 APP_PREFIX 注入容器覆盖镜像默认值）。
-真题数据**不再需要手动迁移**：四个考试域的题库/卷子/考点/词汇已固化为 `backend/data-sql/*.sql.gz`（随 git 走），`deploy.sh` 启动站点前自动灌库（见下文「数据库初始化 SQL」）。空库从 clone 到可答题约 10 秒，不用 `pg_dump`、也不依赖 `data/raw`。
+真题数据**不再需要手动迁移**：四个考试域的题库/卷子/考点/词汇已固化为 `backend/data-sql/` 下按域/表/分片拆开的明文 INSERT（随 git 走），`deploy.sh` 启动站点前自动灌库（见下文「数据库初始化 SQL」）。空库从 clone 到可答题约 10 秒，不用 `pg_dump`、也不依赖 `data/raw`。
 
 ### 服务器 PG 归一（2026-11-09）
 
@@ -127,26 +127,41 @@ cd backend
 
 ## 数据库初始化 SQL（四个考试域的数据基线）
 
-题库/卷子/考点/词汇/知识卡固化为**可读的 INSERT 语句**（不是 `pg_dump` 的 COPY 段），放在 `backend/data-sql/`：
+题库/卷子/考点/词汇/知识卡固化为**可读的 INSERT 语句**（不是 `pg_dump` 的 COPY 段），放在 `backend/data-sql/`，按「域目录 → 表文件 → ~8 MB 分片」三级拆开，全部明文入库（约 235 MB、58 个文件；git 自己会压缩，pack 体积与 .gz 相当，但文件可读、可 grep、可 diff）：
 
 ```
 backend/data-sql/
-  schema.sql            建表 + 索引（从 SQLAlchemy 模型生成，与代码同源；明文入库）
-  data_shared.sql.gz    科目 / 模块 / 词汇 / 知识速成卡（跨域共享）
-  data_kaoyan.sql.gz    考研域      1,905 题 /   40 卷 /    87 考点
-  data_gaoxiang.sql.gz  软考高项域 10,966 题 /  309 卷 /   630 考点
-  data_chuji.sql.gz     会计职称域  7,383 题 /   56 卷 / 1,050 考点
-  data_gongkao.sql.gz   公务员域   54,555 题 / 1,670 卷 / 12,084 考点
-  README.md
+  schema.sql                      建表 + 索引（从 SQLAlchemy 模型生成，与代码同源）
+  0_shared/                       科目 / 模块 / 词汇 / 知识卡（跨域共享）
+    10_subjects.sql  20_modules.sql  30_words.sql  40_knowledge_cards.sql
+  1_kaoyan/  2_gaoxiang/  3_chuji/  4_gongkao/     四个考试域，一域一目录，目录内同一套文件名：
+    10_question_groups.sql        题组（含材料）      公考 41.7 MB → 6 片
+    20_questions.sql              题目                公考 137 MB → 17 片（20_questions.p01.sql … p17）
+    30_knowledge_points.sql       考点
+    40_papers.sql                 卷
+    50_paper_sections.sql         分区
+    60_paper_questions.sql        卷内挂题
+    70_question_knowledge_point.sql  题目↔考点
+  README.md                       布局 + 每表行数/文件数/体积
 ```
+
+| 域 | 题目 | 卷 | 考点 |
+|---|---|---|---|
+| 考研 | 1,905 | 40 | 87 |
+| 软考高项 | 10,966 | 309 | 630 |
+| 会计职称 | 7,383 | 56 | 1,050 |
+| 公务员 | 54,555 | 1,670 | 12,084 |
 
 设计口径：
 
-* **幂等**：每条 INSERT 以 `ON CONFLICT DO NOTHING` 收尾（不带冲突目标，主键或任何唯一键撞上都跳过），重复导入不报错、不覆盖已有数据；带 id 的表插完 `setval` 到 `MAX(id)`，之后新建题目/卷子不会主键冲突。
-* **外键安全**：域内按 `question_groups → questions → knowledge_points → papers → paper_sections → paper_questions → question_knowledge_point` 顺序写入；`knowledge_points.parent_id` 是自引用外键，整表一条语句插完（约束触发器在语句末统一检查）。
+* **序号即导入顺序**：目录名/文件名前的两位数字决定顺序，按名字排序就能导（分片 `pNN` 两位补零，`p02` 排在 `p10` 前）。共享表先于各域（题目引用模块）；域内按外键依赖 `question_groups → questions → knowledge_points → papers → paper_sections → paper_questions → question_knowledge_point`。四个域互相独立。
+* **分片只在 INSERT 语句边界切**：单条 INSERT ≤ 200 行且约 ≤ 1 MB，所以单个文件 ≤ ~8.4 MB。
+* **幂等**：每条 INSERT 以 `ON CONFLICT DO NOTHING` 收尾（不带冲突目标，主键或任何唯一键撞上都跳过），重复导入不报错、不覆盖已有数据；带 id 的表在**最后一个分片**末尾 `setval` 到 `MAX(id)`，之后新建题目/卷子不会主键冲突。
+* **考点自引用外键**：`knowledge_points.parent_id` 的父 id 恒小于子 id（SERIAL 插入顺序），按 id 排序即父先于子，分片后跨文件也不撞外键；导出时校验，万一不成立自动退回拓扑序。
 * **JSONB 列**按模型类型识别并 JSON 编码——标量字符串 `answer='D'` 必须写成 `'"D"'::jsonb`，否则 Postgres 会把 `D` 当 JSON 解析报错。
+* **确定性输出**：文件里不写导出日期等易变信息 → 数据没变的文件重导后**字节不变**，git 不产生无谓 diff（已实测两次导出 md5 全等）。
 * **不含敏感与个人数据**：`users`（口令哈希）、`system_settings`（含 `llm_api_key`）、作答/错题/复习卡/模考记录/目标/收藏/AI 缓存一律不导出。管理员账号由 `AUTH_USERNAME/AUTH_PASSWORD` 建，LLM 配置在系统管理页填。
-* **仓库只跟踪 `.sql.gz`**（四域合计约 51 MB，最大单文件 `data_gongkao.sql.gz` 45 MB）；明文 `.sql` 共约 290 MB，已 gitignore，可 `gunzip -k` 还原或随时重导。`.dockerignore` 排除整个目录，构建上下文不带它；`deploy.sh` 用只读挂载喂给一次性容器。
+* `.dockerignore` 排除整个目录（构建上下文不带 235 MB）；`deploy.sh` 用只读挂载喂给一次性容器。
 
 导入（任意机器，只要能连到目标库）：
 
@@ -157,18 +172,21 @@ DATABASE_URL=postgresql+psycopg://user:pass@host:5432/kaoyan \
 DATABASE_URL=... .venv/bin/python -I scripts/import_data_sql.py --only kaoyan   # 只导某些域
 ```
 
-`deploy.sh` 在**构建镜像之后、停旧容器之前**自动跑一次（一次性容器 + 只读挂载 `backend/data-sql`），所以导入失败不影响正在跑的站点；`SKIP_DATA_SQL=1` 跳过。一个文件一条 Query 消息 → Postgres 放在**一个隐式事务**里执行，中途失败该文件整体回滚，不会留半截数据。
+`deploy.sh` 在**构建镜像之后、停旧容器之前**自动跑一次（一次性容器 + 只读挂载 `backend/data-sql`），所以导入失败不影响正在跑的站点；`SKIP_DATA_SQL=1` 跳过。**整次导入放在一个事务里**（每个文件一条 Query 消息，不开 autocommit，最后统一 commit）：任何文件失败 → 整体回滚，连建表都回滚，库保持导入前的样子，不会留半截数据（已用坏文件演练验证）。
 
-**改了数据之后要重出 SQL**（服务器以 git 里的 `.gz` 为准）：
+**改了数据之后要重出 SQL**（服务器以 git 里的文件为准）：
 
 ```bash
-cd backend && .venv/bin/python -I scripts/export_data_sql.py   # ~10 秒，写 backend/data-sql/*.sql(.gz)
-git add backend/data-sql/*.sql.gz && git commit -m "数据：重出初始化 SQL" && git push
+cd backend && .venv/bin/python -I scripts/export_data_sql.py   # ~7 秒；整目录重写并清掉旧分片
+git add backend/data-sql && git commit -m "数据：重出初始化 SQL" && git push
 ```
+
+导出前会清掉 `schema.sql`/`README.md`/序号目录再重写——分片数变少时残留的旧分片会被导进去，所以不能只覆盖不清理。
 
 对拍口径（审计脚本放 /tmp，勿入库）：逐表 `md5(string_agg(md5(to_jsonb(x)::text), '' ORDER BY pk))` 比 live 库与导入库。
 注意要用 `to_jsonb(x)::text` 而不是 `x::text`——线上库有些列是后来 `ALTER TABLE` 补的，物理列序与模型不同，`x::text` 会误报；`to_jsonb` 的键按字母序，与列序无关。
 另外读 SQL 文件必须 `newline=""`：Python 文本模式默认做 universal newlines，会把题干里的 `\r\n` 吞成 `\n`（服务端本身保留裸 CR）。
+分片预算要按 **UTF-8 字节**算：`StringIO.tell()` 返回的是字符数，中文 3 字节/字，按它比预算会让文件超 2~3 倍。
 
 **软考四科管线与 SQL 的关系**：SQL 是四域的**基线快照**；`import_soft_exams.py --pipeline` 仍在其后照跑（幂等，~30 秒），保证分析师/架构师/网规师/规管师四科以 fixtures 为最新口径。两者都幂等，顺序无关。
 

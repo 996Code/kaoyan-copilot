@@ -11,13 +11,8 @@ data/raw/
 
 # 原卷切片/图表（可由导入脚本从 data/raw 重建，见 docs/RUN.md）
 data/assets/
-
-# 数据库初始化 SQL（backend/scripts/export_data_sql.py 导出）
-#   只跟踪压缩版 .sql.gz（四个域合计 ~51MB；明文 ~290MB 太大），明文可 gunzip -k 还原或随时重导。
-#   schema.sql 明文很小，直接跟踪便于阅读。
-backend/data-sql/*.sql
-backend/data-sql/schema.sql.gz
-!backend/data-sql/schema.sql
+# 注：backend/data-sql/（数据库初始化 SQL，按域/表/分片拆开的明文 .sql，~235MB）**入库**，
+#     由 scripts/export_data_sql.py 导出；git 会压缩，用户明确「仓库大一点没事」。
 
 # 前端
 frontend/node_modules/

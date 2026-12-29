@@ -39,9 +39,10 @@ echo "==> 构建镜像 $NAME（国内源：npm 淘宝 / pip 清华，base=$VITE_
 docker build --build-arg VITE_BASE="$VITE_BASE" -t "$NAME" .
 
 # 数据库初始化 SQL：四个考试域的数据基线（题目/卷子/考点/词汇/知识卡）
-#   —— backend/data-sql/*.sql.gz 随 git 走（由 scripts/export_data_sql.py 从本地库导出），
-#   这里用一次性容器把它灌进数据库。**不需要 data/raw，也不需要 pg_dump 迁移**：
-#   空库 ~10 秒灌满；已有数据的库上是 no-op（ON CONFLICT DO NOTHING + setval）。
+#   —— backend/data-sql/ 下按「域目录 → 表文件 → ~8MB 分片」拆开的明文 INSERT（随 git 走，
+#   由 scripts/export_data_sql.py 从本地库导出），这里用一次性容器把它灌进数据库。
+#   **不需要 data/raw，也不需要 pg_dump 迁移**：空库 ~10 秒灌满；已有数据的库上是 no-op
+#   （ON CONFLICT DO NOTHING + setval）。整次导入一个事务，失败整体回滚。
 #   放在停旧容器之前：导入失败不影响正在跑的站点。跳过：SKIP_DATA_SQL=1
 if [ "${SKIP_DATA_SQL:-}" != "1" ] && [ -d backend/data-sql ]; then
   echo "==> 导入数据库初始化 SQL（幂等，空库 ~10 秒）"
