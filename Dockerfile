@@ -14,6 +14,10 @@ RUN npm run build
 FROM python:3.12-slim
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1
+# 容器时区必须是北京时间：后端所有「今天」都走 datetime.now().astimezone()（今日任务 / 复习到期 /
+# 考试倒计时 / 近 7 天分桶 / 连续打卡），镜像默认 UTC → 每天 0:00–8:00 服务器还认为是昨天，
+# 倒计时多算一天、首页与登录页两个天数打架。基础镜像自带 tzdata，设 TZ 即生效。
+ENV TZ=Asia/Shanghai
 
 COPY backend/requirements.txt ./
 # 国内镜像源（清华 pypi）
