@@ -6,10 +6,18 @@
   目录内按文件名（`10_question_groups.sql` → `20_questions.sql` → … → `70_…`）。
   序号由导出脚本按外键依赖编排，照名字排序导就不会撞外键。
 * 连接串读环境变量 DATABASE_URL（与后端同一份配置）。
+* **导入前先按后端模型补表结构**（`ensure_schema()`，与启动时同一套、幂等）：从旧版本升级时
+  库里可能缺新列，数据 INSERT 带着新列会整次失败；deploy.sh 又是先灌库再起新容器，
+  所以不能指望新容器启动来补列。`--no-schema-sync` 可跳过。
 * **整次导入放在一个事务里**：psycopg 无参数 execute 走 simple 协议（一条 Query 消息可带
   多条语句），不开 autocommit 则事务跨越所有文件，最后统一 commit；任何文件失败 → 整体
   回滚，库保持导入前的样子（空库不会留半截数据）。
+  注意 **序列不随事务回滚**：文件里的 `setval(…, MAX(id))` 在回滚后仍生效——它只按全表
+  MAX(id) 设置、不会往回拨，所以无害；但回滚后别处 `nextval` 拿到的 id 会接着这个值走。
 * 幂等由文件本身保证（ON CONFLICT DO NOTHING + setval），重复跑是 no-op。
+* **前提：目标库是空库，或其 id 空间与导出库一致**（本仓库 SQL 带显式 id）。若目标库里
+  已有用别的方式（如服务器管线）建好的域，先按 docs/RUN.md「已有库怎么灌」比对 id 空间，
+  用 `scripts/select_data_sql.py` 挑出零冲突的部分再导。
 
 用法（backend 目录 / 容器内 /app）：
     python -I scripts/import_data_sql.py                 # 导入全部（schema + 共享 + 四域）
@@ -50,10 +58,24 @@ def iter_dirs(sql_dir: Path, only: set[str]) -> list[Path]:
     return dirs
 
 
+def ensure_schema() -> None:
+    """先按后端模型补表结构（create_all + ALTER TABLE IF NOT EXISTS，与启动时同一套、幂等）。
+
+    deploy.sh 是「先灌库、再起新容器」：从旧版本升级时，库可能还缺新列（如 paper_sections.choose_count），
+    而数据 INSERT 带着新列 → 整次导入失败。所以导入器自己先把结构迁到位，不依赖新容器启动。
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app.core.bootstrap import ensure_schema as _ensure
+
+    _ensure()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=str(Path(__file__).resolve().parents[1] / "data-sql"))
     ap.add_argument("--only", default="", help="只导入这些域目录（逗号分隔，如 kaoyan,gongkao）")
+    ap.add_argument("--no-schema-sync", action="store_true",
+                    help="跳过启动前的 ensure_schema()（库里没有后端模型时用，例如裸 psql 场景）")
     args = ap.parse_args()
 
     url = os.environ.get("DATABASE_URL", "")
@@ -77,6 +99,10 @@ def main() -> int:
         files = sorted(d.glob("*.sql"))
         if files:
             groups.append((d.name, files))
+
+    if not args.no_schema_sync:
+        ensure_schema()
+        print("  ✔ 表结构已按后端模型补齐（ensure_schema）")
 
     t_all = time.time()
     total_bytes = 0

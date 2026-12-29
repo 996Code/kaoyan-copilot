@@ -43,8 +43,14 @@ docker build --build-arg VITE_BASE="$VITE_BASE" -t "$NAME" .
 #   由 scripts/export_data_sql.py 从本地库导出），这里用一次性容器把它灌进数据库。
 #   **不需要 data/raw，也不需要 pg_dump 迁移**：空库 ~10 秒灌满；已有数据的库上是 no-op
 #   （ON CONFLICT DO NOTHING + setval）。整次导入一个事务，失败整体回滚。
-#   放在停旧容器之前：导入失败不影响正在跑的站点。跳过：SKIP_DATA_SQL=1
-if [ "${SKIP_DATA_SQL:-}" != "1" ] && [ -d backend/data-sql ]; then
+#   放在停旧容器之前：导入失败不影响正在跑的站点。跳过：SKIP_DATA_SQL=1（环境变量或 backend/.env）
+#   **目标库已有数据且 id 空间与本地不一致时**（例如服务器上已有由管线建好的域），必须在 .env 写
+#   SKIP_DATA_SQL=1，数据更新改走 scripts/select_data_sql.py 选择性导入（见 docs/RUN.md「已有库怎么灌」）。
+SKIP_DATA_SQL="${SKIP_DATA_SQL:-}"
+if [ -z "$SKIP_DATA_SQL" ] && [ -f "$ENV_FILE" ]; then
+  SKIP_DATA_SQL=$(grep -E '^SKIP_DATA_SQL=' "$ENV_FILE" | head -1 | cut -d= -f2- | tr -d '"' || true)
+fi
+if [ "$SKIP_DATA_SQL" != "1" ] && [ -d backend/data-sql ]; then
   echo "==> 导入数据库初始化 SQL（幂等，空库 ~10 秒）"
   if ! docker run --rm --network "${NETWORK:-bridge}" \
        --add-host=host.docker.internal:host-gateway \

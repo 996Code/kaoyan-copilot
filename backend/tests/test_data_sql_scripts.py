@@ -200,3 +200,62 @@ def test_import_order_is_name_sort_and_only_keeps_shared(tmp_path):
     gk = sorted(p.name for p in (tmp_path / "4_gongkao").glob("*.sql"))
     assert gk == ["10_question_groups.sql", "20_questions.p01.sql", "20_questions.p02.sql",
                   "20_questions.p10.sql", "70_question_knowledge_point.sql"]
+
+
+# ---------------------------------------------------------------- 选择性导入（已有库 id 空间不同时）
+
+def _load_select():
+    return _load("select_data_sql")
+
+
+def test_select_filter_rows_drops_skipped_subjects_and_fixes_comma():
+    m = _load_select()
+    subjects = (
+        "-- h\nINSERT INTO subjects (id, code) VALUES\n"
+        "  (1, 'en2'),\n  (3, 'gaoxiang'),\n  (11, 'analyst'),\n  (12, 'architect'),\n  (4, 'xingce');\n"
+        "ON CONFLICT DO NOTHING;\n"
+    )
+    out, dropped = m.filter_rows(subjects, {3, 11, 12}, is_subject_file=True)
+    assert dropped == 3 and "(3, 'gaoxiang')" not in out and "(11, 'analyst')" not in out
+    assert out.endswith("  (1, 'en2'),\n  (4, 'xingce');\nON CONFLICT DO NOTHING;\n")   # 末行逗号修好
+
+    modules = (
+        "INSERT INTO modules (id, subject_id, code) VALUES\n"
+        "  (1, 1, 'cloze'),\n  (8, 3, 'gx_c01'),\n  (11, 11, 'a_c01'),\n  (50, 4, 'gw_verbal'),\n"
+    )
+    out, dropped = m.filter_rows(modules, {3, 11}, is_subject_file=False)
+    assert dropped == 2 and "(8, 3," not in out and "(11, 11," not in out
+    # 真实文件里 VALUES 末行是 ")"（分号在下一行 ON CONFLICT DO NOTHING;），过滤只负责去掉多余逗号
+    assert out.endswith("  (1, 1, 'cloze'),\n  (50, 4, 'gw_verbal')\n")
+    # 末行正好是被去掉的 → 退到上一行修逗号
+    out, _ = m.filter_rows(modules + "  (60, 3, 'gx_x')\n", {3}, is_subject_file=False)
+    assert out.endswith("  (11, 11, 'a_c01'),\n  (50, 4, 'gw_verbal')\n")   # 11 没在排除集里，保留
+
+
+def test_select_builds_subset_dir(tmp_path):
+    m = _load_select()
+    src = tmp_path / "src"
+    (src / "0_shared").mkdir(parents=True)
+    (src / "schema.sql").write_text("-- s\n")
+    (src / "0_shared" / "10_subjects.sql").write_text(
+        "INSERT INTO subjects (id, code) VALUES\n  (1, 'en2'),\n  (3, 'gaoxiang'),\n  (4, 'xingce');\nON CONFLICT DO NOTHING;\n")
+    (src / "0_shared" / "20_modules.sql").write_text(
+        "INSERT INTO modules (id, subject_id, code) VALUES\n  (1, 1, 'cloze'),\n  (8, 3, 'gx_c01'),\n  (50, 4, 'gw_verbal');\nON CONFLICT DO NOTHING;\n")
+    (src / "0_shared" / "30_words.sql").write_text("-- words\n")
+    for d in ("3_chuji", "4_gongkao"):
+        (src / d).mkdir()
+        (src / d / "20_questions.sql").write_text("-- q\n")
+        (src / d / "20_questions.p02.sql").write_text("-- q2\n")
+    (src / "notes").mkdir()                     # 非序号目录：忽略
+    (src / "notes" / "x.sql").write_text("x")
+
+    out = tmp_path / "sel"
+    stats = m.select(src, out, skip_subjects={3}, domains={"gongkao"})
+
+    assert sorted(p.name for p in out.iterdir()) == ["0_shared", "4_gongkao", "schema.sql"]
+    assert sorted(p.name for p in (out / "0_shared").iterdir()) == ["10_subjects.sql", "20_modules.sql"]  # words 不带
+    assert stats["0_shared/10_subjects.sql"] == 1 and stats["0_shared/20_modules.sql"] == 1
+    assert stats["4_gongkao"] == 2 and "3_chuji" not in stats
+    assert "(3, 'gaoxiang')" not in (out / "0_shared" / "10_subjects.sql").read_text()
+    text = (out / "0_shared" / "10_subjects.sql").read_text()
+    assert "(4, 'xingce');" in text and "(3, 'gaoxiang')" not in text

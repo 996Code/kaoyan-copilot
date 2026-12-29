@@ -12,6 +12,8 @@ DATABASE_URL=... .venv/bin/python -I scripts/import_data_sql.py --only kaoyan   
 ```
 
 `deploy.sh` 在启动站点前自动跑一次（`SKIP_DATA_SQL=1` 跳过）。
+**目标库不是空库时不要直接导全部**（SQL 带显式 id）：先比对 id 空间，用 `scripts/select_data_sql.py` 挑零冲突的部分再导，
+并在该服务器的 `backend/.env` 写 `SKIP_DATA_SQL=1`——见 docs/RUN.md「已有库怎么灌」。
 
 ## 布局与顺序
 
