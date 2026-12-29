@@ -4,6 +4,7 @@ import { NButton, NInput } from 'naive-ui'
 import { api, setToken } from '../api'
 import AppIcon from '../components/AppIcon.vue'
 import { CATEGORIES, TRACKS, configVersion, getTrack, setTrack, tracksInCategory } from '../track.js'
+import { heroDays } from '../examdate.js'
 
 const username = ref('')
 const password = ref('')
@@ -29,10 +30,13 @@ const isKaoyan = computed(() => track.value === 'kaoyan')
 const daysLeft = computed(() => {
   void configVersion.value
   const iso = TRACKS[track.value]?.exam_date
-  if (!iso) return 0
-  const d = Math.ceil((new Date(`${iso}T09:00:00+08:00`).getTime() - Date.now()) / 86400000)
-  return d > 0 ? d : 0
+  if (!iso) return null
+  // 带符号：>0 剩余天数 / 0 考试当天 / <0 已过。**不要把 ≤0 压成 0**——
+  // 旧写法 `daysLeft || 40` 会把「考试已过/当天」当成「没配置」回落成写死的 40 天。
+  return Math.ceil((new Date(`${iso}T09:00:00+08:00`).getTime() - Date.now()) / 86400000)
 })
+/* hero 大数字：>0 显示天数，0 = 今天考试，<0 / 未配置 → null（回落到体系名） */
+const heroNum = computed(() => (isKaoyan.value ? heroDays(daysLeft.value) : null))
 
 function togglePicker() {
   pickerOpen.value = !pickerOpen.value
@@ -98,8 +102,8 @@ async function submit() {
     <div class="login-left">
       <div class="slogan">
         <!-- 大数字跟着所选考试体系走：考研域是「40 天冲刺」，其余域显示体系名 -->
-        <div class="big-num" v-if="isKaoyan">{{ daysLeft || 40 }}<span>天</span></div>
-        <div class="big-num brand-num" v-else>{{ currentTrack?.short || '备考' }}</div>
+        <div class="big-num" v-if="heroNum > 0">{{ heroNum }}<span>天</span></div>
+        <div class="big-num brand-num" v-else>{{ heroNum === 0 ? '今天考试' : (currentTrack?.short || '备考') }}</div>
         <h1>过线，就够了</h1>
         <p>考研 · 软考高项 · 会计职称 · 公务员 —— 真题模考 · FSRS 记忆复习 · AI 讲解批改</p>
       </div>

@@ -7,6 +7,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { watchTrack } from '../composables/useTrack'
 import { recall } from '../memory'
 import { getTrack, has, subjectLabel, subjectShort, subjectsForTrack, trackCfg } from '../track.js'
+import { daysLeftText } from '../examdate.js'
 import { scoreView } from '../score'
 
 const plan = ref(null)
@@ -143,7 +144,8 @@ const histScore = (h) => {
   <div class="page">
     <!-- 任务头 -->
     <div class="m-hero">
-      <div v-if="caps.examCountdown" class="mh-num">{{ plan?.days_left ?? '—' }}<small>天</small></div>
+      <div v-if="caps.examCountdown && plan?.days_left > 0" class="mh-num">{{ plan.days_left }}<small>天</small></div>
+      <div v-else-if="caps.examCountdown && plan?.days_left === 0" class="mh-num" style="font-size:30px; letter-spacing:2px">今天考试</div>
       <div v-else class="mh-num" style="font-size:30px; letter-spacing:2px">{{ trackCfg(getTrack()).short }}</div>
       <div class="mh-text">
         <b>{{ heroTitle }}</b>
@@ -259,7 +261,7 @@ const histScore = (h) => {
     <!-- 冲刺日历 -->
     <div v-if="caps.calendar && calendar && calendar.days" class="cal panel" style="margin-bottom:12px">
       <div class="panel-h"><b>冲刺日历</b>
-        <span class="cal-hint muted">{{ calendar.days_left }}天后考试</span>
+        <span class="cal-hint muted">{{ daysLeftText(calendar.days_left) }}</span>
       </div>
       <div class="cal-grid">
         <div v-for="d in calendar.days.slice(0, 14)" :key="d.date" class="cal-day"

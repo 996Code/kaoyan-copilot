@@ -209,7 +209,10 @@ def rebuild_term(
         if not subs:
             continue
         n_cases += 1
-        title = f"__CASE__{term} {case.title or f'试题{gi}'}"[:120]
+        # 标题直接写「<期次> <案例标题>」—— **不要加 `__CASE__` 之类内部标记**：题组标题会原样
+        # 下发到答题页（候选大题标题），标记会露给学生。旧数据的标记由序列化兜底剥掉
+        # （paper_choice.clean_group_title）；期次同时写进 extra.case_term 供按期次查找。
+        title = f"{term} {case.title or f'试题{gi}'}"[:120]
         material = (case.background or "").strip()
         # 大题配图：计算题的表/图就在背景里 → 必须随背景一起下发。
         # **先改写背景里已有的图片引用**（上游把图写成一行「图片：<url>」），
@@ -230,7 +233,7 @@ def rebuild_term(
             year=year_of(term) or None,
             title=title,
             material=sanitize_text(material) or None,
-            extra={"gtype": "case", "soft_module": case.source_id},
+            extra={"gtype": "case", "soft_module": case.source_id, "case_term": term},
         )
         session.add(group)
         session.flush()

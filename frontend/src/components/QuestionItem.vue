@@ -191,6 +191,9 @@ const isNoask = computed(() => hasNoask(props.q.stem))
 
 <style scoped>
 .qitem { font-size: 15px; }
+/* 宽屏限宽：1280px 下题干一行 100+ 个汉字，阅读吃力（答题/报告/错题/练习共用本组件）。
+   分栏有材料时题目栏本就窄于 900px，不受影响；移动端（<1100px）不设限。 */
+@media (min-width: 1100px) { .qitem { max-width: 900px; } }
 .stem-wrap { display: flex; gap: 8px; margin-bottom: 8px; align-items: baseline; }
 .qnum { font-weight: 700; flex: none; }
 /* 题型角标：多选 / 不定项 / 判断 */

@@ -79,13 +79,23 @@ def unit_key(group_id: Optional[int], question) -> str:
     return f"{GROUP_PREFIX}{gid}" if gid else f"{QUESTION_PREFIX}{question.id}"
 
 
+# 重建脚本曾把内部标记 `__CASE__<期次> …` 写进题组标题（用于按期次删旧题组）——
+# 标记不能露给学生：导出/展示前一律剥掉（新脚本已不再写，这里兜底旧数据）。
+_INTERNAL_TITLE_MARK = re.compile(r"^__[A-Z]+__")
+
+
+def clean_group_title(title: Optional[str]) -> str:
+    """题组标题去掉内部标记前缀（`__CASE__2024年上半年 …` → `2024年上半年 …`）。"""
+    return _INTERNAL_TITLE_MARK.sub("", (title or "").strip()).strip()
+
+
 def _unit_title(group_id: Optional[int], question, group_lookup: dict | None) -> str:
     """候选单元标题：题组取「试题N」（去掉年份前缀），独立题取题干首行。"""
     gid = group_id or getattr(question, "group_id", None)
     if gid and group_lookup:
         g = group_lookup.get(gid)
         if g is not None:
-            title = (g.title or "").strip()
+            title = clean_group_title(g.title)
             if title:
                 m = re.search(r"试题[^\s]*", title)
                 return m.group(0) if m else title

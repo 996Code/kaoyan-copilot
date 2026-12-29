@@ -34,8 +34,8 @@ DATABASE_URL=... .venv/bin/python -I scripts/import_data_sql.py --only kaoyan   
 | 1_kaoyan | paper_sections | 186 | 1 | 0.0 MB |
 | 1_kaoyan | paper_questions | 1,905 | 1 | 0.2 MB |
 | 1_kaoyan | question_knowledge_point | 60 | 1 | 0.0 MB |
-| 2_gaoxiang | question_groups | 575 | 1 | 0.6 MB |
-| 2_gaoxiang | questions | 10,966 | 3 | 17.4 MB |
+| 2_gaoxiang | question_groups | 585 | 1 | 0.6 MB |
+| 2_gaoxiang | questions | 10,987 | 3 | 17.4 MB |
 | 2_gaoxiang | knowledge_points | 630 | 1 | 0.3 MB |
 | 2_gaoxiang | papers | 309 | 1 | 0.0 MB |
 | 2_gaoxiang | paper_sections | 309 | 1 | 0.1 MB |

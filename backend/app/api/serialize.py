@@ -1,5 +1,6 @@
 """题目/题组/试卷的 JSON 序列化（答题视图默认不带答案）。"""
 
+from app.core.paper_choice import clean_group_title
 from app.models import Paper, PaperSection, Question, QuestionGroup
 
 
@@ -42,7 +43,7 @@ def group_dict(
 ) -> dict:
     return {
         "id": g.id,
-        "title": g.title,
+        "title": clean_group_title(g.title),   # 剥掉旧数据里的 `__CASE__` 内部标记
         "material": g.material,
         "material_format": g.material_format,
         "material_image": g.material_image,
