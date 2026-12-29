@@ -169,13 +169,17 @@ if (typeof window !== 'undefined') {
     if (e.key === KEY) syncTrack()
   })
 }
-/** 当前考试域配置（永不返回 undefined） */
-export function trackCfg(track = getTrack()) {
-  return TRACKS[track] || TRACKS.kaoyan
-}
-
 /** 配置版本号：服务端配置覆盖后递增，供 computed 依赖（倒计时、功能开关） */
 export const configVersion = ref(0)
+
+/** 当前考试域配置（永不返回 undefined）。
+ *  顺手读一下 configVersion：调用方几乎都是 computed，这样它们会自动订阅
+ *  「服务端配置已覆盖」——否则 hero / 目标分 / 功能开关会停在首帧算出的离线兜底值
+ *  （移动端 hero 曾显示兜底的「考研备考」而不是服务端的「距 2028 考研初试」）。 */
+export function trackCfg(track = getTrack()) {
+  void configVersion.value
+  return TRACKS[track] || TRACKS.kaoyan
+}
 
 /**
  * 拉一次 /api/tracks，用后端权威配置覆盖本地镜像。

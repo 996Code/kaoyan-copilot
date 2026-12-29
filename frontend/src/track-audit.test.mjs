@@ -13,7 +13,7 @@ globalThis.localStorage = {
   removeItem: (k) => store.delete(k),
 }
 
-const { currentTrack, getTrack, setTrack, syncTrack, trackCfg, has, paperShortTitle, brandTitle } =
+const { currentTrack, getTrack, setTrack, syncTrack, trackCfg, has, paperShortTitle, brandTitle, configVersion, TRACKS } =
   await import('./track.js')
 const { remember, recall } = await import('./memory.js')
 
@@ -110,4 +110,17 @@ test('brandTitle：考研标签页不再写死「40 天冲刺」（天数由倒�
   assert.equal(brandTitle('gaoxiang'), '备考助手 · 软考高级资格')
   assert.equal(brandTitle('chuji'), '备考助手 · 会计职称')
   assert.equal(brandTitle('gongkao'), '备考助手 · 公务员考试')
+})
+
+test('trackCfg 让 computed 自动订阅「服务端配置已覆盖」：configVersion 一变就重算', async () => {
+  // 首帧拿到的是离线兜底；/api/tracks 回来覆盖 hero 后，依赖 trackCfg 的 computed 必须跟着刷新
+  // （移动端首页 hero 曾停在兜底的「考研备考」，服务端其实下发了「距 2028 考研初试」）
+  const { computed } = await import('vue')
+  const hero = computed(() => trackCfg('kaoyan').hero)
+  assert.equal(hero.value, '考研备考')
+  TRACKS.kaoyan.hero = '距 2028 考研初试'
+  configVersion.value += 1
+  assert.equal(hero.value, '距 2028 考研初试')
+  TRACKS.kaoyan.hero = '考研备考' // 复原，别影响其它用例
+  configVersion.value += 1
 })
