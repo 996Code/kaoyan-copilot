@@ -1,4 +1,4 @@
-"""把数据库内容导出成**可读的 SQL 脚本**（不是 pg_dump 的 COPY 格式）。
+"""把数据库内容导出成**可读的 SQL 脚本**（不是 pg_dump 的 COPY 格式），拆成多个小文件。
 
 为什么不用 `pg_dump`
 --------------------
@@ -6,29 +6,35 @@
 人读不了、也不好 diff，而且**把个人数据（用户、口令哈希、作答记录）和
 密钥（system_settings.llm_api_key）一起导出**。
 
-本脚本产出的是**纯 INSERT 语句**，按考试域分文件：
+目录布局（backend/data-sql/，全部明文 .sql，随 git 走）
+------------------------------------------------------
 
-    backend/data-sql/
-      schema.sql              建表 + 索引 + 外键（从 SQLAlchemy 模型生成，与代码同源）
-      data_shared.sql(.gz)    跨域共享的表（科目/模块/词汇/知识卡…）
-      data_kaoyan.sql(.gz)    考研域
-      data_gaoxiang.sql(.gz)  软考高项域
-      data_chuji.sql(.gz)     会计职称域
-      data_gongkao.sql(.gz)   公务员域
-      README.md               导入说明
+    schema.sql                  建表 + 索引 + 外键（从 SQLAlchemy 模型生成，与代码同源）
+    0_shared/                   跨域共享：科目 / 模块 / 词汇 / 知识卡
+      10_subjects.sql  20_modules.sql  30_words.sql  40_knowledge_cards.sql
+    1_kaoyan/  2_gaoxiang/  3_chuji/  4_gongkao/      四个考试域，一域一目录
+      10_question_groups.sql
+      20_questions.sql          单文件超过 ~8MB 时自动分片：20_questions.p01.sql、.p02.sql …
+      30_knowledge_points.sql
+      40_papers.sql  50_paper_sections.sql  60_paper_questions.sql
+      70_question_knowledge_point.sql
+    README.md                   布局与导入说明
 
 设计要点
 --------
+* **序号即导入顺序**：目录名 / 文件名前的两位数字决定顺序，按名字排序就能导。
+  共享表先于各域（题目引用模块）；域内按外键依赖：题组 → 题目 → 考点 → 卷 →
+  分区 → 挂题 → 题目↔考点。四个域互相独立，先后无所谓。
+* **分片只在 INSERT 语句边界切**：单条 INSERT 约 1MB / 200 行封顶，所以单个文件 ≤ ~9MB。
+  带 id 的表在**最后一个分片**末尾 `setval` 到 MAX(id)（显式写 id 不会推进 SERIAL 序列）。
+* **考点自引用外键**（knowledge_points.parent_id）：父 id 恒小于子 id（SERIAL 插入顺序
+  决定），按 id 排序即父先于子，分片后跨文件也不会撞外键；导出时校验，万一不成立改用拓扑序。
+* **JSONB 列**按列类型识别并做 JSON 编码（标量字符串 'D' 必须写成 '"D"'::jsonb，
+  否则 Postgres 会把 D 当 JSON 解析报错）。列清单直接取自模型元数据，不会漂移。
 * **幂等**：每条 INSERT 以 `ON CONFLICT DO NOTHING` 收尾（不带冲突目标 → 主键或
   任何唯一键撞上都跳过），重复导入不报错、不覆盖已有数据。
-* **外键顺序**：域内按 question_groups → questions → knowledge_points →
-  papers → paper_sections → paper_questions → question_knowledge_point 写出，
-  依次导入不会撞外键。`knowledge_points.parent_id` 是自引用外键，整表一条语句插完
-  （Postgres 的外键约束触发器在语句结束时统一检查，拆批次会撞）。
-* **序列推进**：显式写入 id 不会推进 SERIAL 序列 → 每张带 id 的表插完后
-  `setval` 到 MAX(id)，否则之后新建题目/卷子会在 id=1 上主键冲突。
-* **JSONB 列**按列类型识别并做 JSON 编码（标量字符串 `'D'` 必须写成 `'"D"'::jsonb`，
-  否则 Postgres 会把 D 当 JSON 解析报错）。列清单直接取自模型元数据，不会漂移。
+* **确定性输出**：文件里不写导出日期等易变信息 → 数据没变的文件重新导出后字节不变，
+  git 不会产生无谓 diff。
 * **保留 id**：题目/卷的 id 是外键引用目标，必须原样保留（不是自增重排）。
 * **不导出敏感/个人数据**：`users`（口令哈希）、`system_settings`（含
   `llm_api_key`）、以及所有用户私有表（作答/错题/复习卡/模考记录/目标…）一律不导出。
@@ -44,9 +50,8 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import gzip
-import io
 import json
+import shutil
 import sys
 from decimal import Decimal
 from pathlib import Path
@@ -66,11 +71,19 @@ from app.models import (  # noqa: E402
 )
 from app.models.question import question_knowledge_point  # noqa: E402
 
-# ---------------------------------------------------------------- 表归属
+# ---------------------------------------------------------------- 布局
 
+SHARED_DIR = "0_shared"
 # 跨域共享（与考试域无关，或按科目/模块本身就分好域的小表）：科目/模块/词汇/知识速成卡
 SHARED_TABLES = ("subjects", "modules", "words", "knowledge_cards")
 
+# 域目录（序号即目录顺序）→ track
+DOMAIN_DIRS = (
+    ("1_kaoyan", "kaoyan"),
+    ("2_gaoxiang", "gaoxiang"),
+    ("3_chuji", "chuji"),
+    ("4_gongkao", "gongkao"),
+)
 # 域内表：**顺序即外键依赖顺序**（题组先于题目；卷 → 分区 → 挂题；题目↔考点挂接最后）
 DOMAIN_TABLES = (
     "question_groups",
@@ -81,13 +94,18 @@ DOMAIN_TABLES = (
     "paper_questions",
     "question_knowledge_point",
 )
-# 自引用外键的表必须一条语句插完（见模块说明）
-SINGLE_BATCH = {"knowledge_points"}
 
-TRACKS = ("kaoyan", "gaoxiang", "chuji", "gongkao")
+# 单条 INSERT：最多 200 行 / 约 1MB（大字段行多时自动减行）
+MAX_ROWS_PER_STMT = 200
+MAX_STMT_BYTES = 1 << 20
+# 单个 .sql 文件：约 8MB 封顶，只能在语句边界切
+MAX_PART_BYTES = 8 << 20
 
-# 一次 INSERT 拼多少行（太大会让 psql 内存吃紧，太小会拖慢）
-BATCH = 200
+PART_HEADER = (
+    "-- {table}{part}\n"
+    "-- 由 scripts/export_data_sql.py 生成；导入见同目录 README.md。\n"
+    "-- 幂等：ON CONFLICT DO NOTHING。\n\n"
+)
 
 
 # ---------------------------------------------------------------- 字面量
@@ -198,60 +216,123 @@ def table_rows(session, table: str, track: str | None):
     raise ValueError(f"未知表：{table}")
 
 
+def _order_kps(rows):
+    """考点按「父先于子」排序。父 id 恒小于子 id 时保持 id 序（稳定、diff 友好）；
+    万一不成立（历史数据/手工导入）就退回拓扑序，保证分片导入不撞自引用外键。"""
+    if all(kp.parent_id is None or kp.parent_id < kp.id for kp in rows):
+        return rows
+    by_parent: dict[int | None, list] = {}
+    for kp in rows:  # 输入已按 id 排序 → 同父内保持 id 序，结果确定
+        by_parent.setdefault(kp.parent_id, []).append(kp)
+    out, stack = [], list(reversed(by_parent.get(None, [])))
+    while stack:
+        kp = stack.pop()
+        out.append(kp)
+        stack.extend(reversed(by_parent.get(kp.id, [])))
+    return out
+
+
 # ---------------------------------------------------------------- 渲染
 
-def render_table(session, table: str, track: str | None) -> tuple[str, int]:
-    """一张表 → INSERT 语句文本（含序列推进）。"""
+def _insert_stmt(table: str, cols: list[str], literals: list[str]) -> str:
+    body = ",\n".join(f"  ({v})" for v in literals)
+    return f"INSERT INTO {table} ({', '.join(cols)}) VALUES\n{body}\nON CONFLICT DO NOTHING;\n"
+
+
+def table_statements(session, table: str, track: str | None) -> tuple[list[str], str, int]:
+    """一张表 → (INSERT 语句列表, 收尾语句(setval，可为空), 行数)。
+
+    每条语句 ≤ MAX_ROWS_PER_STMT 行且约 ≤ MAX_STMT_BYTES；调用方再按文件预算切分。
+    """
     meta = Base.metadata.tables[table]
     cols = [c.name for c in meta.columns]
     is_json = {c.name: isinstance(c.type, JSONB) for c in meta.columns}
     rows = table_rows(session, table, track)
     if not rows:
-        return "", 0
+        return [], "", 0
+    if table == "knowledge_points":
+        rows = _order_kps(rows)
 
-    buf = io.StringIO()
-    buf.write(f"\n-- ===== {table}（{len(rows)} 行） =====\n")
-    size = len(rows) if table in SINGLE_BATCH else BATCH
-    for i in range(0, len(rows), size):
-        chunk = rows[i:i + size]
-        buf.write(f"INSERT INTO {table} ({', '.join(cols)}) VALUES\n")
-        for j, row in enumerate(chunk):
-            # ORM 实体按属性取；core Row（挂接表）按列名取
-            get = row._mapping.__getitem__ if hasattr(row, "_mapping") else lambda c, _r=row: getattr(_r, c)
-            vals = ", ".join(lit(get(c), is_json[c]) for c in cols)
-            buf.write(f"  ({vals}){',' if j < len(chunk) - 1 else ''}\n")
-        buf.write("ON CONFLICT DO NOTHING;\n\n")
+    stmts: list[str] = []
+    chunk: list[str] = []
+    chunk_bytes = 0
+    for row in rows:
+        # ORM 实体按属性取；core Row（挂接表）按列名取
+        get = row._mapping.__getitem__ if hasattr(row, "_mapping") else (lambda c, _r=row: getattr(_r, c))
+        v = ", ".join(lit(get(c), is_json[c]) for c in cols)
+        b = len(v.encode("utf-8"))
+        if chunk and (len(chunk) >= MAX_ROWS_PER_STMT or chunk_bytes + b > MAX_STMT_BYTES):
+            stmts.append(_insert_stmt(table, cols, chunk))
+            chunk, chunk_bytes = [], 0
+        chunk.append(v)
+        chunk_bytes += b
+    if chunk:
+        stmts.append(_insert_stmt(table, cols, chunk))
 
-    # 推进 SERIAL 序列（显式写 id 不会自动推进）
+    # 推进 SERIAL 序列（显式写 id 不会自动推进）—— 放最后一个分片末尾
+    tail = ""
     pk = list(meta.primary_key.columns)
     if len(pk) == 1 and pk[0].name == "id" and isinstance(pk[0].type, Integer):
-        buf.write(
-            f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
-            f"(SELECT MAX(id) FROM {table}));\n\n"
-        )
-    return buf.getvalue(), len(rows)
+        tail = (f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), "
+                f"(SELECT MAX(id) FROM {table}));\n")
+    return stmts, tail, len(rows)
 
 
-HEADER = """-- {title}
--- 由 scripts/export_data_sql.py 生成（数据源：本地 kaoyan 库，{stamp}）
--- 导入：scripts/import_data_sql.py（deploy.sh 自动执行）
--- 每条 INSERT 以 ON CONFLICT DO NOTHING 收尾 → 幂等，可重复导入。
--- 不含：用户与个人数据（作答/错题/复习卡/模考记录/目标）、系统配置（含 llm_api_key）。
-"""
+def split_parts(table: str, stmts: list[str], tail: str) -> list[str]:
+    """语句列表 → 文件内容列表：累计超过 MAX_PART_BYTES 就开新文件（只在语句边界切）。
+
+    预算按 **UTF-8 字节**算（中文 3 字节/字），不能用 StringIO.tell()——那是字符数。
+    """
+    parts: list[str] = []
+    buf: list[str] = []
+    size = 0
+    for s in stmts:
+        b = len(s.encode("utf-8"))
+        if buf and size + b > MAX_PART_BYTES:
+            parts.append("".join(buf))
+            buf, size = [], 0
+        buf.append(s)
+        size += b
+    if tail:
+        buf.append("\n" + tail)
+    if buf:
+        parts.append("".join(buf))
+    return parts
 
 
-def _write(out_dir: Path, name: str, text: str) -> int:
-    """写明文 .sql + 压缩 .sql.gz，返回字节数（中文 3 字节/字，不能拿字符数当体积）。"""
-    data = text.encode("utf-8")
-    (out_dir / name).write_bytes(data)
-    with gzip.open(out_dir / f"{name}.gz", "wb", compresslevel=9) as f:
-        f.write(data)
-    return len(data)
+def write_table(out_dir: Path, idx: int, table: str, stmts: list[str], tail: str) -> tuple[int, int]:
+    """一张表写到 out_dir：单文件 `NN_<table>.sql`，多分片 `NN_<table>.pNN.sql`。返回 (文件数, 字节数)。"""
+    parts = split_parts(table, stmts, tail)
+    if not parts:
+        return 0, 0
+    multi = len(parts) > 1
+    total = 0
+    for i, body in enumerate(parts, 1):
+        tag = f".p{i:02d}" if multi else ""
+        text = PART_HEADER.format(table=table, part=f" · {tag[1:]}" if multi else "") + body
+        (out_dir / f"{idx:02d}_{table}{tag}.sql").write_bytes(text.encode("utf-8"))
+        total += len(text.encode("utf-8"))
+    return len(parts), total
+
+
+# ---------------------------------------------------------------- 主流程
+
+def _clean(out_dir: Path) -> None:
+    """只清掉本脚本生成的东西（schema/README/序号目录），不碰其他文件。
+
+    必须清：上一版分片数更多时，残留的旧分片会被导进去。
+    """
+    for name in ("schema.sql", "README.md"):
+        (out_dir / name).unlink(missing_ok=True)
+    for p in out_dir.iterdir():
+        # 本脚本的域目录形如 "0_shared" / "4_gongkao"：一位数字 + 下划线
+        if p.is_dir() and len(p.name) > 2 and p.name[0].isdigit() and p.name[1] == "_":
+            shutil.rmtree(p)
 
 
 def main(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.date.today().isoformat()
+    _clean(out_dir)
 
     schema = (
         "-- 表结构（建表 + 索引）\n"
@@ -259,82 +340,64 @@ def main(out_dir: Path) -> None:
         "-- IF NOT EXISTS：已有库上重跑不报错。\n\n"
         + render_ddl() + "\n"
     )
-    print(f"schema.sql              {_write(out_dir, 'schema.sql', schema)/1024:8.1f} KB")
+    (out_dir / "schema.sql").write_bytes(schema.encode("utf-8"))
+    print(f"schema.sql   {len(schema.encode('utf-8'))/1024:8.1f} KB")
 
+    summary: list[tuple[str, str, int, int, int]] = []  # (dir, table, rows, files, bytes)
     with SessionLocal() as session:
-        shared_buf, n = io.StringIO(), 0
-        for table in SHARED_TABLES:
-            text, k = render_table(session, table, None)
-            shared_buf.write(text)
-            n += k
-        shared = HEADER.format(
-            title="跨域共享数据（科目 / 模块 / 词汇 / 知识速成卡）", stamp=stamp,
-        ) + shared_buf.getvalue()
-        print(f"data_shared.sql          {_write(out_dir, 'data_shared.sql', shared)/1e6:8.2f} MB  ({n} 行)")
+        for dirname, track in ((SHARED_DIR, None),) + DOMAIN_DIRS:
+            d = out_dir / dirname
+            d.mkdir()
+            for i, table in enumerate(SHARED_TABLES if track is None else DOMAIN_TABLES, 1):
+                stmts, tail, n = table_statements(session, table, track)
+                files, size = write_table(d, i * 10, table, stmts, tail)
+                if n:
+                    summary.append((dirname, table, n, files, size))
+                    name = f"{dirname}/{i * 10:02d}_{table}.sql"[:46].ljust(46)
+                    print(f"{name}{size/1e6:8.2f} MB  {n:>7} 行  {files} 文件")
 
-        for track in TRACKS:
-            buf, n, parts = io.StringIO(), 0, []
-            for table in DOMAIN_TABLES:
-                text, k = render_table(session, table, track)
-                buf.write(text)
-                n += k
-                if k:
-                    parts.append(f"{table} {k}")
-            body = HEADER.format(title=f"考试域数据：{track}", stamp=stamp) + buf.getvalue()
-            size = _write(out_dir, f"data_{track}.sql", body)
-            print(f"data_{track}.sql{'':10s} {size/1e6:8.2f} MB  ({n} 行)  " + " / ".join(parts))
-
-    readme = f"""# 数据库初始化 SQL
-
-由 `backend/scripts/export_data_sql.py` 从本地 `kaoyan` 库导出（{stamp}）。
-每个数据文件都有明文 `.sql` 与压缩 `.sql.gz` 两份；**仓库只跟踪 `.sql.gz`**（明文可 `gunzip -k` 还原或随时重新导出）。
-
-## 导入
-
-```bash
-# 容器内 / 本地（backend 目录）：自动按顺序读 .sql，没有则读 .sql.gz
-python -I scripts/import_data_sql.py            # 读 backend/data-sql/
-python -I scripts/import_data_sql.py --dir /path # 指定目录
-```
-
-`deploy.sh` 在启动站点前会自动跑一次（`SKIP_DATA_SQL=1` 可跳过）。
-
-## 导入顺序（import_data_sql.py 已内置）
-
-1. `schema.sql` — 建表 + 索引（从模型生成；已有库可跳过）
-2. `data_shared.sql` — 科目 / 模块 / 词汇 / 知识卡
-3. `data_kaoyan.sql` / `data_gaoxiang.sql` / `data_chuji.sql` / `data_gongkao.sql` — 四个考试域
-
-## 特性
-
-* **幂等**：`ON CONFLICT DO NOTHING` → 重复导入不报错、不覆盖已有数据；序列会 `setval` 到 MAX(id)。
-* **外键安全**：域内按 question_groups → questions → knowledge_points → papers → paper_sections → paper_questions → question_knowledge_point 顺序写入。
-* **按域拆分**：只导入需要的域就只跑那一个文件。
-* **保留 id**：题目/卷的 id 是外键引用目标，原样保留。
-* **不含敏感与个人数据**：`users`（口令哈希）、`system_settings`（含 `llm_api_key`）、以及用户私有表（作答 / 错题 / 复习卡 / 模考记录 / 备考目标 / 收藏 / AI 缓存）一律不导出。
-
-## 导入后
-
-* 后端启动时会自动 `ensure_schema()`（补列）+ 播种考点种子与考点讲解内容。
-* 管理员账号与 LLM 配置请在「系统管理」页面设置（不随数据导入）。
-
-## 重新导出
-
-```bash
-cd backend && .venv/bin/python -I scripts/export_data_sql.py
-```
-
-## 与 pg_dump 的区别
-
-| | `pg_dump --data-only` | 本目录的 SQL |
-|---|---|---|
-| 格式 | COPY 段 + \\x 十六进制转义 | 纯 INSERT，可读可 diff |
-| 敏感数据 | 全导（含 llm_api_key 与口令哈希） | 一律排除 |
-| 幂等 | 否（重复导会冲突） | 是（ON CONFLICT DO NOTHING） |
-| 拆域 | 难 | 一个域一个文件 |
-"""
-    (out_dir / "README.md").write_text(readme, encoding="utf-8")
-    print("README.md")
+    # README：只写稳定信息（不写日期），数据没变时文件不变
+    lines = [
+        "# 数据库初始化 SQL", "",
+        "由 `backend/scripts/export_data_sql.py` 从本地 `kaoyan` 库导出，**全部明文 INSERT**（不是 pg_dump），随 git 走。",
+        "", "## 导入", "",
+        "```bash",
+        "cd backend",
+        "DATABASE_URL=postgresql+psycopg://user:pass@host:5432/kaoyan \\",
+        "  .venv/bin/python -I scripts/import_data_sql.py            # 全部；空库 ~10 秒",
+        "DATABASE_URL=... .venv/bin/python -I scripts/import_data_sql.py --only kaoyan   # 只导某些域",
+        "```", "",
+        "`deploy.sh` 在启动站点前自动跑一次（`SKIP_DATA_SQL=1` 跳过）。",
+        "",
+        "## 布局与顺序", "",
+        "**目录名 / 文件名前的序号就是导入顺序**（按名字排序即可）：`schema.sql` → `0_shared/` → 各域目录。",
+        "共享表先于各域（题目引用模块）；域内按外键依赖：题组 → 题目 → 考点 → 卷 → 分区 → 挂题 → 题目↔考点。",
+        "单表超过 ~8MB 自动分片（`20_questions.p01.sql …`），只在 INSERT 语句边界切。",
+        "",
+        "| 目录 | 表 | 行数 | 文件数 | 体积 |",
+        "|---|---|---:|---:|---:|",
+    ]
+    for dirname, table, n, files, size in summary:
+        lines.append(f"| {dirname} | {table} | {n:,} | {files} | {size/1e6:.1f} MB |")
+    lines += [
+        "", "## 特性", "",
+        "* **幂等**：`ON CONFLICT DO NOTHING` → 重复导入不报错、不覆盖已有数据；带 id 的表在最后一个分片 `setval` 到 MAX(id)。",
+        "* **整次导入一个事务**：任何文件失败整体回滚，不留半截数据。",
+        "* **不含敏感与个人数据**：`users`（口令哈希）、`system_settings`（含 `llm_api_key`）、用户私有表（作答 / 错题 / 复习卡 / 模考记录 / 目标 / 收藏 / AI 缓存）一律不导出。",
+        "* 导入后后端启动会自动 `ensure_schema()`（补列）+ 播种考点内容；管理员账号由 `AUTH_USERNAME/AUTH_PASSWORD` 建，LLM 配置在系统管理页填。",
+        "", "## 重新导出", "",
+        "```bash",
+        "cd backend && .venv/bin/python -I scripts/export_data_sql.py   # ~10 秒，整目录重写（含清理旧分片）",
+        "git add backend/data-sql && git commit -m '数据：重出初始化 SQL' && git push",
+        "```",
+        "",
+        "文件里不含导出日期 → 数据没变的文件重导后字节不变，git 不会有无谓 diff。",
+        "",
+    ]
+    (out_dir / "README.md").write_text("\n".join(lines), encoding="utf-8")
+    total_files = sum(x[3] for x in summary)
+    total_bytes = sum(x[4] for x in summary)
+    print(f"\n合计 {total_files} 个数据文件，{total_bytes/1e6:.1f} MB（明文）")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,14 @@
 """数据库初始化 SQL 导出/导入脚本的回归测试（只测纯函数，不连库）。
 
-锁住三个曾经踩过的坑：
+锁住几个曾经踩过的坑：
   1. JSONB 列的标量字符串必须 JSON 编码（'D' 会让 Postgres 报 Token "D" is invalid）
   2. ON CONFLICT 必须紧跟 VALUES 列表，不能被行尾 ; 截断成独立语句
   3. 读 SQL 文件必须保留裸 CR（universal newlines 会把题干里的 \\r\\n 吞成 \\n）
+  4. 分片预算按 UTF-8 字节算（StringIO.tell() 是字符数，中文会让文件超预算 2~3 倍）
+  5. 导入顺序 = 名字排序（目录序号 + 文件序号 + 分片序号都要能按字符串排对）
 """
 
 import datetime
-import gzip
 import importlib.util
 from decimal import Decimal
 from pathlib import Path
@@ -54,27 +55,103 @@ def test_lit_scalar_types_and_timezone():
     assert m.lit("a\r\nb\rc") == "'a\r\nb\rc'"
 
 
-# ---------------------------------------------------------------- 导出：语句形状
+# ---------------------------------------------------------------- 导出：语句与分片
 
-def test_render_table_on_conflict_follows_values_and_advances_sequence(monkeypatch):
+def test_table_statements_shape(monkeypatch):
+    """每条语句：INSERT … VALUES (…),(…)\nON CONFLICT DO NOTHING;  末尾 setval。"""
     m = _load("export_data_sql")
-    monkeypatch.setattr(m, "BATCH", 1)  # 强制每个批次只有一行 → 每行一条 INSERT
+    monkeypatch.setattr(m, "MAX_ROWS_PER_STMT", 1)
 
     def row(i):
         return SimpleNamespace(id=i, code=f"c{i}", name=f"n{i}", track="kaoyan",
                                created_at=None, updated_at=None)
 
     monkeypatch.setattr(m, "table_rows", lambda s, t, tr: [row(1), row(2)])
-    text, n = m.render_table(None, "subjects", None)
+    stmts, tail, n = m.table_statements(None, "subjects", None)
 
-    assert n == 2
-    assert text.count("INSERT INTO subjects (") == 2
-    assert text.count("ON CONFLICT DO NOTHING;") == 2
-    # 曾经的 bug：最后一行以 ; 结尾，ON CONFLICT 变成独立语句 → syntax error at or near "ON"
-    assert ";\nON CONFLICT" not in text
+    assert n == 2 and len(stmts) == 2
+    for s in stmts:
+        assert s.startswith("INSERT INTO subjects (id, code, name, track, created_at, updated_at) VALUES\n  (")
+        assert s.endswith(")\nON CONFLICT DO NOTHING;\n")
+        # 曾经的 bug：最后一行以 ; 结尾，ON CONFLICT 变成独立语句 → syntax error at or near "ON"
+        assert ";\nON CONFLICT" not in s
     # 显式写 id 不会推进 SERIAL，必须 setval 到 MAX(id)
-    assert ("SELECT setval(pg_get_serial_sequence('subjects', 'id'), "
-            "(SELECT MAX(id) FROM subjects));") in text
+    assert tail == ("SELECT setval(pg_get_serial_sequence('subjects', 'id'), "
+                    "(SELECT MAX(id) FROM subjects));\n")
+
+
+def test_empty_table_emits_nothing(monkeypatch):
+    m = _load("export_data_sql")
+    monkeypatch.setattr(m, "table_rows", lambda s, t, tr: [])
+    assert m.table_statements(None, "subjects", None) == ([], "", 0)
+    assert m.split_parts("subjects", [], "") == []
+
+
+def test_split_parts_budget_counts_utf8_bytes_not_chars(monkeypatch):
+    """预算是字节：1M 个中文字符 = 3MB，2 条这样的语句必须切成 2 个文件。"""
+    m = _load("export_data_sql")
+    monkeypatch.setattr(m, "MAX_PART_BYTES", 2 << 20)
+    stmt = "INSERT INTO t VALUES ('" + "中" * 1_000_000 + "');\n"   # ≈3MB 字节 / 1M 字符
+    assert len(m.split_parts("t", [stmt, stmt], "")) == 2
+    # 小语句凑在一起；tail 只跟在最后一个分片
+    small = "INSERT INTO t VALUES (1);\n"
+    parts = m.split_parts("t", [small, small, small], "SELECT 1;\n")
+    assert len(parts) == 1 and parts[0].endswith("\nSELECT 1;\n")
+
+
+def test_split_never_cuts_inside_a_statement(monkeypatch):
+    """单条语句超过预算也不拆（只能在语句边界切）。"""
+    m = _load("export_data_sql")
+    monkeypatch.setattr(m, "MAX_PART_BYTES", 50)
+    big = "INSERT INTO t VALUES ('" + "x" * 100 + "');\n"   # 每条 ~120B，各自都超预算
+    parts = m.split_parts("t", [big, big, big], "")
+    assert len(parts) == 3 and all(p == big for p in parts)
+
+
+def test_kp_parent_before_child_ordering():
+    """父 id 恒小于子 id → 保持 id 序；否则退回拓扑序，保证父先于子。"""
+    m = _load("export_data_sql")
+    kp = lambda i, p: SimpleNamespace(id=i, parent_id=p)  # noqa: E731
+    rows = [kp(1, None), kp(2, 1), kp(3, 2), kp(4, None)]
+    assert [k.id for k in m._order_kps(rows)] == [1, 2, 3, 4]
+    # 历史数据：子的 id 比父小
+    rows = [kp(1, 5), kp(2, 1), kp(5, None), kp(6, 5)]
+    out = [k.id for k in m._order_kps(rows)]
+    assert out.index(5) < out.index(1) < out.index(2) and out.index(5) < out.index(6)
+
+
+def test_write_table_names_parts_zero_padded(monkeypatch, tmp_path):
+    """单文件 NN_table.sql；多分片 NN_table.pNN.sql（两位补零 → 按名字排序即分片顺序）。"""
+    m = _load("export_data_sql")
+    monkeypatch.setattr(m, "MAX_PART_BYTES", 1 << 10)
+    one = ["INSERT INTO a VALUES (1);\n"]
+    header = m.PART_HEADER.format(table="a", part="")
+    # 返回的是字节数（文件头含中文，字符数会偏小）
+    assert m.write_table(tmp_path, 10, "a", one, "") == (1, len(header.encode()) + len(one[0].encode()))
+    assert [p.name for p in tmp_path.iterdir()] == ["10_a.sql"]
+
+    for p in tmp_path.iterdir():
+        p.unlink()
+    big = ["INSERT INTO b VALUES ('" + "x" * 600 + "');\n"] * 12   # 每条 ~620B → 12 片
+    n, _ = m.write_table(tmp_path, 20, "b", big, "SELECT 1;\n")
+    names = sorted(p.name for p in tmp_path.iterdir())   # iterdir 是文件系统顺序，要显式排
+    assert n == 12 and names[0] == "20_b.p01.sql" and names[-1] == "20_b.p12.sql"
+    last = (tmp_path / "20_b.p12.sql").read_text(encoding="utf-8")
+    assert last.endswith("\nSELECT 1;\n") and "SELECT 1" not in (tmp_path / "20_b.p01.sql").read_text(encoding="utf-8")
+
+
+def test_clean_only_removes_generated_paths(tmp_path):
+    """重导前清理：删 schema/README/序号目录；不碰别的文件（尤其不是本脚本生成的东西）。"""
+    m = _load("export_data_sql")
+    (tmp_path / "0_shared").mkdir()
+    (tmp_path / "0_shared" / "10_subjects.sql").write_text("x")
+    (tmp_path / "4_gongkao").mkdir()
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "schema.sql").write_text("x")
+    (tmp_path / "README.md").write_text("x")
+    (tmp_path / "keep.sql").write_text("x")
+    m._clean(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["keep.sql", "notes"]
 
 
 def test_domain_table_order_respects_foreign_keys():
@@ -87,22 +164,39 @@ def test_domain_table_order_respects_foreign_keys():
     assert order.index("papers") < order.index("paper_sections")
     assert order.index("questions") < order.index("question_knowledge_point")
     assert order.index("knowledge_points") < order.index("question_knowledge_point")
-    # 自引用外键的表必须整表一条语句
-    assert "knowledge_points" in m.SINGLE_BATCH
+    # 目录序号：共享表最先，四域在后
+    dirs = [d for d, _ in m.DOMAIN_DIRS]
+    assert m.SHARED_DIR < min(dirs) and dirs == sorted(dirs)
 
 
-def test_read_sql_prefers_plain_and_preserves_cr(tmp_path):
+# ---------------------------------------------------------------- 导入
+
+def test_read_sql_preserves_cr(tmp_path):
     m = _load("import_data_sql")
-    plain, gz = tmp_path / "x.sql", tmp_path / "y.sql"
     body = "INSERT INTO t VALUES ('a\r\nb');"
-    plain.write_bytes(body.encode("utf-8"))
-    assert m.read_sql(tmp_path / "x") == body
-    assert "\r\n" in m.read_sql(tmp_path / "x")       # 默认文本模式会把它吞成 \n
-    with gzip.open(tmp_path / "y.sql.gz", "wb") as f:
-        f.write(body.encode("utf-8"))
-    assert m.read_sql(gz) == body
-    # 明文优先于 .gz
-    with gzip.open(tmp_path / "x.sql.gz", "wb") as f:
-        f.write("gzip".encode("utf-8"))
-    assert m.read_sql(tmp_path / "x") == body
-    assert m.read_sql(tmp_path / "nope") is None
+    f = tmp_path / "x.sql"
+    f.write_bytes(body.encode("utf-8"))
+    assert m.read_sql(f) == body and "\r\n" in m.read_sql(f)   # 默认文本模式会把它吞成 \n
+
+
+def test_import_order_is_name_sort_and_only_keeps_shared(tmp_path):
+    m = _load("import_data_sql")
+    for d, files in {
+        "4_gongkao": ["70_question_knowledge_point.sql", "20_questions.p02.sql", "20_questions.p10.sql",
+                      "20_questions.p01.sql", "10_question_groups.sql"],
+        "0_shared": ["30_words.sql", "10_subjects.sql"],
+        "1_kaoyan": ["10_question_groups.sql", "20_questions.sql"],
+    }.items():
+        (tmp_path / d).mkdir()
+        for f in files:
+            (tmp_path / d / f).write_text("")
+    (tmp_path / "schema.sql").write_text("")
+
+    only_kaoyan = [p.name for p in m.iter_dirs(tmp_path, {"kaoyan"})]
+    assert only_kaoyan == ["0_shared", "1_kaoyan"]                    # 共享表始终保留
+    everything = [p.name for p in m.iter_dirs(tmp_path, set())]
+    assert everything == ["0_shared", "1_kaoyan", "4_gongkao"]
+    # 分片两位补零：p02 排在 p10 前面
+    gk = sorted(p.name for p in (tmp_path / "4_gongkao").glob("*.sql"))
+    assert gk == ["10_question_groups.sql", "20_questions.p01.sql", "20_questions.p02.sql",
+                  "20_questions.p10.sql", "70_question_knowledge_point.sql"]
