@@ -30,7 +30,7 @@ cd /data/kaoyan-copilot/src && git pull && \
 HOST_ASSETS_DIR=/data/kaoyan-copilot/data/assets NETWORK=llm-modeler_default PORT=28080 bash deploy.sh
 ```
 
-部署流程：停掉旧容器 → 构建镜像（npm 淘宝源/pip 清华源）→ 启动新容器 → 健康检查。
+部署流程：构建镜像 → 导入数据库初始化 SQL（幂等）→ 停掉旧容器 → 启动新容器 → 健康检查 → 软考四科管线 → 拉配图。
 数据库连接读 backend/.env（localhost 自动转 host.docker.internal；容器网络内直接写容器名）。
 
 ### 子路径反代（nginx /kaoyan/ 前缀）
@@ -52,7 +52,7 @@ location ^~ /kaoyan/ {
 ```
 
 线上：https://code.996code.top:99/kaoyan/ 。注意部署时 APP_PREFIX/VITE_BASE 必须成对传（deploy.sh 会把空 APP_PREFIX 注入容器覆盖镜像默认值）。
-真题数据迁移：本地 `docker exec chatbi-postgres pg_dump -U root -d kaoyan --no-owner > dump.sql`，服务器 `docker exec -i <pg容器> psql -U <user> -d kaoyan < dump.sql`。
+真题数据**不再需要手动迁移**：四个考试域的题库/卷子/考点/词汇已固化为 `backend/data-sql/*.sql.gz`（随 git 走），`deploy.sh` 启动站点前自动灌库（见下文「数据库初始化 SQL」）。空库从 clone 到可答题约 10 秒，不用 `pg_dump`、也不依赖 `data/raw`。
 
 ### 服务器 PG 归一（2026-11-09）
 
@@ -121,8 +121,56 @@ cd backend
 `verify_gaoxiang_papers.py` 是高项卷面体检（案例分值合计 / 论文满分 / 孤儿作答记录）。
 
 注意：`reset_tables.py` 后需按顺序重跑全部导入；日常只跑 `verify_data.py` 即可。
+**不想逐个跑导入脚本**：直接灌 `backend/data-sql/`（见下一节），10 秒得到与本地完全一致的四个域数据。
 
-> 注意：`data/raw`（真题快照）与 `data/assets`（原卷切片/图表）不进 git 仓库。clone 后需自备真题数据放入 `data/raw/`，再按下方「重建数据」执行导入（assets 由导入脚本自动生成）。
+> 注意：`data/raw`（真题快照）与 `data/assets`（原卷切片/图表）不进 git 仓库。clone 后若要**重新导入/改题**，需自备真题数据放入 `data/raw/` 再按上方「重建数据」执行；若只是**部署站点**，用 `backend/data-sql/` 即可（不依赖 `data/raw`，assets 另见「配图素材」）。
+
+## 数据库初始化 SQL（四个考试域的数据基线）
+
+题库/卷子/考点/词汇/知识卡固化为**可读的 INSERT 语句**（不是 `pg_dump` 的 COPY 段），放在 `backend/data-sql/`：
+
+```
+backend/data-sql/
+  schema.sql            建表 + 索引（从 SQLAlchemy 模型生成，与代码同源；明文入库）
+  data_shared.sql.gz    科目 / 模块 / 词汇 / 知识速成卡（跨域共享）
+  data_kaoyan.sql.gz    考研域      1,905 题 /   40 卷 /    87 考点
+  data_gaoxiang.sql.gz  软考高项域 10,966 题 /  309 卷 /   630 考点
+  data_chuji.sql.gz     会计职称域  7,383 题 /   56 卷 / 1,050 考点
+  data_gongkao.sql.gz   公务员域   54,555 题 / 1,670 卷 / 12,084 考点
+  README.md
+```
+
+设计口径：
+
+* **幂等**：每条 INSERT 以 `ON CONFLICT DO NOTHING` 收尾（不带冲突目标，主键或任何唯一键撞上都跳过），重复导入不报错、不覆盖已有数据；带 id 的表插完 `setval` 到 `MAX(id)`，之后新建题目/卷子不会主键冲突。
+* **外键安全**：域内按 `question_groups → questions → knowledge_points → papers → paper_sections → paper_questions → question_knowledge_point` 顺序写入；`knowledge_points.parent_id` 是自引用外键，整表一条语句插完（约束触发器在语句末统一检查）。
+* **JSONB 列**按模型类型识别并 JSON 编码——标量字符串 `answer='D'` 必须写成 `'"D"'::jsonb`，否则 Postgres 会把 `D` 当 JSON 解析报错。
+* **不含敏感与个人数据**：`users`（口令哈希）、`system_settings`（含 `llm_api_key`）、作答/错题/复习卡/模考记录/目标/收藏/AI 缓存一律不导出。管理员账号由 `AUTH_USERNAME/AUTH_PASSWORD` 建，LLM 配置在系统管理页填。
+* **仓库只跟踪 `.sql.gz`**（四域合计约 51 MB，最大单文件 `data_gongkao.sql.gz` 45 MB）；明文 `.sql` 共约 290 MB，已 gitignore，可 `gunzip -k` 还原或随时重导。`.dockerignore` 排除整个目录，构建上下文不带它；`deploy.sh` 用只读挂载喂给一次性容器。
+
+导入（任意机器，只要能连到目标库）：
+
+```bash
+cd backend
+DATABASE_URL=postgresql+psycopg://user:pass@host:5432/kaoyan \
+  .venv/bin/python -I scripts/import_data_sql.py              # 全部：schema + 共享 + 四域（空库 ~10 秒）
+DATABASE_URL=... .venv/bin/python -I scripts/import_data_sql.py --only kaoyan   # 只导某些域
+```
+
+`deploy.sh` 在**构建镜像之后、停旧容器之前**自动跑一次（一次性容器 + 只读挂载 `backend/data-sql`），所以导入失败不影响正在跑的站点；`SKIP_DATA_SQL=1` 跳过。一个文件一条 Query 消息 → Postgres 放在**一个隐式事务**里执行，中途失败该文件整体回滚，不会留半截数据。
+
+**改了数据之后要重出 SQL**（服务器以 git 里的 `.gz` 为准）：
+
+```bash
+cd backend && .venv/bin/python -I scripts/export_data_sql.py   # ~10 秒，写 backend/data-sql/*.sql(.gz)
+git add backend/data-sql/*.sql.gz && git commit -m "数据：重出初始化 SQL" && git push
+```
+
+对拍口径（审计脚本放 /tmp，勿入库）：逐表 `md5(string_agg(md5(to_jsonb(x)::text), '' ORDER BY pk))` 比 live 库与导入库。
+注意要用 `to_jsonb(x)::text` 而不是 `x::text`——线上库有些列是后来 `ALTER TABLE` 补的，物理列序与模型不同，`x::text` 会误报；`to_jsonb` 的键按字母序，与列序无关。
+另外读 SQL 文件必须 `newline=""`：Python 文本模式默认做 universal newlines，会把题干里的 `\r\n` 吞成 `\n`（服务端本身保留裸 CR）。
+
+**软考四科管线与 SQL 的关系**：SQL 是四域的**基线快照**；`import_soft_exams.py --pipeline` 仍在其后照跑（幂等，~30 秒），保证分析师/架构师/网规师/规管师四科以 fixtures 为最新口径。两者都幂等，顺序无关。
 
 ## 软考四科（分析师/架构师/网规师/规管师）数据管线
 
