@@ -1,23 +1,70 @@
 <script setup>
-import { ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import { api, setToken } from '../api'
 import AppIcon from '../components/AppIcon.vue'
-import { TRACKS, getTrack, setTrack } from '../track.js'
+import { CATEGORIES, TRACKS, getTrack, setTrack, tracksInCategory } from '../track.js'
 
 const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
 const mode = ref('login') // login | register
-// 考试类别：考研 / 高项（上次选择自动选中，随登录写入 cookie）
+// 考试类别：先选大类（研究生 / 专业技术 / 财税 / 公考），再选具体考试体系（手风琴）
 const track = ref(getTrack())
-const trackOptions = Object.entries(TRACKS).map(([key, t]) => ({ key, ...t }))
+// 展开的大类；默认只展开当前域所属大类（老用户进来不用多点一次，也不至于一屏铺满）
+const openCat = ref('')
+const pickerOpen = ref(false)
+
+const grouped = computed(() =>
+  CATEGORIES.map((c) => ({ ...c, tracks: tracksInCategory(c.key) }))
+)
+const currentTrack = computed(() => TRACKS[track.value] || null)
+const currentCat = computed(() =>
+  CATEGORIES.find((c) => c.key === currentTrack.value?.category) || null
+)
+/* 考研域有大数字倒计时（40 天冲刺）；其余考试体系没有「冲刺天数」这回事 */
+const isKaoyan = computed(() => track.value === 'kaoyan')
+/* 考研初试倒计时（与 App.vue 同一日期口径） */
+const EXAM_DATE = new Date('2026-12-19T09:00:00+08:00')
+const daysLeft = computed(() => {
+  const d = Math.ceil((EXAM_DATE - Date.now()) / 86400000)
+  return d > 0 ? d : 0
+})
+
+function togglePicker() {
+  pickerOpen.value = !pickerOpen.value
+  // 展开浮层时默认展开当前选中体系所在的大类
+  if (pickerOpen.value) openCat.value = currentTrack.value?.category || ''
+}
 
 function pickTrack(key) {
   track.value = key
   setTrack(key)
+  // 选中某个体系 → 收起浮层（浮层不撑高页面，选中态用圆点标在类目上）
+  pickerOpen.value = false
+  openCat.value = ''
 }
+function toggleCat(key) {
+  openCat.value = openCat.value === key ? '' : key
+}
+function catExpanded(c) {
+  return openCat.value === c.key
+}
+/** 该大类里有当前选中的考试体系 → 类目行显示蓝点 */
+function isCurrentCat(c) {
+  return c.tracks.some((t) => t.key === track.value)
+}
+
+/* 点击空白处收起浮层（浮层浮在用户名/密码之上，不收起会挡住输入） */
+function onDocClick(e) {
+  if (!e.target.closest?.('.track-picker')) {
+    pickerOpen.value = false
+    openCat.value = ''
+  }
+}
+onMounted(() => document.addEventListener('click', onDocClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 async function submit() {
   if (!username.value || !password.value) return
@@ -32,6 +79,8 @@ async function submit() {
     setTrack(track.value)
     localStorage.setItem('kaoyan_username', data.username)
     localStorage.setItem('kaoyan_is_admin', data.is_admin ? '1' : '0')
+    // 登录后引导设目标分与目标院校（一次性标记，首页判定该域是否已自定义过目标）
+    localStorage.setItem('kaoyan_goal_prompt', '1')
     location.hash = '#/'
     location.reload() // 让导航/看板按所选类别重建
   } catch (e) {
@@ -46,9 +95,11 @@ async function submit() {
   <div class="login-wrap">
     <div class="login-left">
       <div class="slogan">
-        <div class="big-num">40<span>天</span></div>
+        <!-- 大数字跟着所选考试体系走：考研域是「40 天冲刺」，其余域显示体系名 -->
+        <div class="big-num" v-if="isKaoyan">{{ daysLeft || 40 }}<span>天</span></div>
+        <div class="big-num brand-num" v-else>{{ currentTrack?.short || '备考' }}</div>
         <h1>过线，就够了</h1>
-        <p>199 管综 + 英语二 · 真题模考 · FSRS 记忆复习 · AI 讲解批改</p>
+        <p>考研 · 软考高项 · 会计职称 · 公务员 —— 真题模考 · FSRS 记忆复习 · AI 讲解批改</p>
       </div>
       <div class="features">
         <div class="feat"><AppIcon name="exam" /><div>真题模考</div></div>
@@ -63,14 +114,32 @@ async function submit() {
         <h2>备考助手</h2>
       </div>
 
-      <!-- 考试类别：考研 / 高项，随登录存 cookie，下次自动选中 -->
+      <!-- 考试类别：大类 → 具体考试体系（弹出层展开，展开不撑高页面） -->
       <label class="field-label">考试类别</label>
-      <div class="track-cards" role="radiogroup" aria-label="考试类别">
-        <button v-for="t in trackOptions" :key="t.key" type="button" class="track-card"
-          :class="{ on: track === t.key }" :aria-pressed="track === t.key" @click="pickTrack(t.key)">
-          <b>{{ t.name }}</b>
-          <span>{{ t.desc }}</span>
+      <div class="track-picker" @click.stop>
+        <button type="button" class="tp-trigger" :aria-expanded="pickerOpen" @click="togglePicker">
+          <span class="tp-cat">{{ currentCat?.name || '考试类别' }}</span>
+          <span class="tp-track">{{ currentTrack?.name || '' }}</span>
+          <span class="tp-desc">{{ currentTrack?.desc || '' }}</span>
+          <span class="tp-caret" :class="{ open: pickerOpen }">▾</span>
         </button>
+        <div v-show="pickerOpen" class="tp-panel" role="radiogroup" aria-label="考试类别">
+          <div v-for="c in grouped" :key="c.key" class="cat-block">
+            <button type="button" class="cat-head" :class="{ open: catExpanded(c), cur: isCurrentCat(c) }"
+              :aria-expanded="catExpanded(c)" @click="toggleCat(c.key)">
+              <span class="cat-dot" v-if="isCurrentCat(c)"></span>
+              <span class="cat-name">{{ c.name }}</span>
+              <span class="cat-desc">{{ c.desc }}</span>
+              <span class="cat-caret" :class="{ open: catExpanded(c) }">▾</span>
+            </button>
+            <div v-show="catExpanded(c)" class="cat-body">
+              <button v-for="t in c.tracks" :key="t.key" type="button" class="track-card"
+                :class="{ on: track === t.key }" :aria-pressed="track === t.key" @click="pickTrack(t.key)">
+                <b>{{ t.name }}</b><span>{{ t.desc }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <label class="field-label" for="login-username">用户名</label>
@@ -95,10 +164,44 @@ async function submit() {
 </template>
 
 <style scoped>
-.track-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
-.track-card { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line);
-  border-radius: 10px; background: var(--card); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
-.track-card b { font-size: 14px; color: var(--t1); }
+/* 考试类别选择器：折叠成一行触发器，展开时浮层浮出——页面高度不随展开变化 */
+.track-picker { position: relative; margin-bottom: 12px; }
+.tp-trigger {
+  width: 100%; display: flex; align-items: center; gap: 8px; text-align: left;
+  padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); cursor: pointer; min-height: 42px;
+  transition: border-color .15s, background .15s;
+}
+.tp-trigger:hover { border-color: var(--blue-line); background: var(--card-hover); }
+.tp-cat { font-size: 13.5px; font-weight: 700; color: var(--t1); flex: none; }
+.tp-track { font-size: 12px; color: var(--blue); font-weight: 600; flex: none; }
+.tp-desc { font-size: 11.5px; color: var(--t3); flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-caret { font-size: 12px; color: var(--t3); transition: transform .18s ease; flex: none; }
+.tp-caret.open { transform: rotate(180deg); }
+.tp-panel {
+  position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 40;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: var(--shadow-pop); padding: 8px; display: grid; gap: 6px;
+  max-height: 300px; overflow-y: auto;
+}
+.cat-block { border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow: hidden; }
+.cat-head {
+  width: 100%; display: flex; align-items: baseline; gap: 8px; text-align: left;
+  padding: 10px 12px; border: none; background: transparent; cursor: pointer; min-height: 40px;
+}
+.cat-head:hover { background: var(--card-hover); }
+.cat-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--blue); flex: none; align-self: center; }
+.cat-name { font-size: 14px; font-weight: 700; color: var(--t1); flex: none; }
+.cat-desc { font-size: 11.5px; color: var(--t3); flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-caret { font-size: 12px; color: var(--t3); transition: transform .18s ease; flex: none; }
+.cat-caret.open { transform: rotate(180deg); }
+.cat-body { display: grid; gap: 6px; padding: 0 10px 10px; }
+.track-card { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--card); cursor: pointer; text-align: left;
+  transition: border-color .15s, background .15s; }
+.track-card b { font-size: 13.5px; color: var(--t1); }
 .track-card span { font-size: 11.5px; color: var(--t3); }
 .track-card.on { border-color: var(--blue); background: var(--blue-bg); }
 .track-card.on b { color: var(--blue-deep); }
@@ -110,6 +213,8 @@ async function submit() {
 .login-left { max-width: 460px; }
 .big-num { font-size: 72px; font-weight: 800; line-height: 1; color: var(--blue); }
 .big-num span { font-size: 24px; margin-left: 6px; color: var(--t3); font-weight: 600; }
+/* 非考研域：显示体系短名而不是天数（字号调小，四个字也放得下） */
+.brand-num { font-size: 46px; letter-spacing: 1px; }
 .field-label { display: block; font-size: 14px; color: var(--t2); margin: 14px 0 6px; }
 .slogan h1 { margin: 10px 0 8px; font-size: 30px; }
 .slogan p { margin: 0; color: var(--t3); font-size: 14.5px; }
@@ -133,14 +238,7 @@ h2 { margin: 4px 0; }
 
 @media (max-width: 860px) {
   /* 移动端：登录卡在上首屏直达，品牌介绍收为页脚 */
-  .track-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
-.track-card { display: grid; gap: 2px; padding: 12px 14px; border: 1px solid var(--line);
-  border-radius: 10px; background: var(--card); cursor: pointer; text-align: left; transition: border-color .15s, background .15s; }
-.track-card b { font-size: 14px; color: var(--t1); }
-.track-card span { font-size: 11.5px; color: var(--t3); }
-.track-card.on { border-color: var(--blue); background: var(--blue-bg); }
-.track-card.on b { color: var(--blue-deep); }
-.login-wrap { min-height: 100dvh; flex-direction: column; gap: 24px; padding: 24px 16px; justify-content: flex-start; }
+  .login-wrap { min-height: 100dvh; flex-direction: column; gap: 24px; padding: 24px 16px; justify-content: flex-start; }
   .login-card { order: 0; padding: 24px; width: min(380px, 100%); border-radius: 8px; box-shadow: none; }
   .login-left { order: 1; max-width: 380px; text-align: center; }
   .big-num, .features, .slogan h1 { display: none; }
@@ -148,5 +246,11 @@ h2 { margin: 4px 0; }
   .features { flex-direction: row; gap: 8px; margin-top: 14px; }
   .feat { flex: 1; flex-direction: column; text-align: center; padding: 10px 6px; font-size: 11px; gap: 4px; }
   .feat b { margin: 0; font-size: 18px; }
+  /* 选择器：触摸目标加高 */
+  .tp-trigger { min-height: 46px; padding: 12px; }
+  .tp-panel { max-height: 52vh; }
+  .cat-head { min-height: 46px; padding: 12px; }
+  .cat-body { padding: 0 10px 10px; }
+  .track-card { padding: 12px; }
 }
 </style>

@@ -1,7 +1,7 @@
 {
-  "name": "考研助手 · 40 天冲刺",
-  "short_name": "考研助手",
-  "description": "199 管综 + 英语二：真题模考、FSRS 复习、AI 讲解批改",
+  "name": "备考助手",
+  "short_name": "备考助手",
+  "description": "考研 · 软考高项 · 会计职称 · 公务员：真题模考、FSRS 复习、AI 讲解批改",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

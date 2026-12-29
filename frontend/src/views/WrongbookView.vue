@@ -6,6 +6,7 @@ import {
 import { api } from '../api'
 import { recall, remember } from '../memory'
 import { subjectsForTrack } from '../track.js'
+import { watchTrack } from '../composables/useTrack'
 import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
@@ -40,6 +41,18 @@ const modules = computed(() => {
 const items = ref([])
 const loading = ref(false)
 const loadError = ref('')
+
+/* 模块切换：数量少（≤4）平铺成 chips，一眼扫过；多（行测 6 个、高项 24 章）
+   改用下拉 —— 平铺会把手机端撑成三四行，真正的题只露一两屏。 */
+const MANY_MODULES = 4
+const manyModules = computed(() => modules.value.length > MANY_MODULES)
+const moduleOptions = computed(() => [
+  { label: `全部模块（${totalCount(false) || totalCount(true)}）`, value: null },
+  ...modules.value.map((m) => ({
+    label: `${m.name} · ${modCount(m.code)}`,
+    value: m.code,
+  })),
+])
 
 /* ---------- 收藏题：与练习页共享一份名单 ---------- */
 const favSet = ref(new Set())
@@ -179,7 +192,7 @@ function groupOf(it) {
   const q = it.question
   if (!q.group_material && !q.group_options && !q.group_image && !q.group_title) return null
   return {
-    gtype: q.group_options ? 'matching' : /\{\{\d+\}\}/.test(q.group_material || '') ? 'cloze' : 'reading',
+    gtype: q.group_gtype || (q.group_options ? 'matching' : /\{\{\d+\}\}/.test(q.group_material || '') ? 'cloze' : 'reading'),
     title: q.group_title,
     material: q.group_material,
     options: q.group_options,
@@ -229,6 +242,14 @@ onBeforeUnmount(() => {
   clearTimeout(advanceTimer)
   window.removeEventListener('keydown', onKey)
 })
+// 切换考试体系 → 错题按新体系重载（科目/模块筛选/浏览位置都属于当前体系）
+watchTrack(async () => {
+  moduleFilter.value = null
+  kpFilter.value = null
+  idx.value = 0
+  await loadSubjects()
+  load()
+})
 </script>
 
 <template>
@@ -238,7 +259,9 @@ onBeforeUnmount(() => {
       <div class="wb-filters">
         <n-select class="subject-select" v-model:value="subject" aria-label="错题科目"
           :disabled="mastering" :options="subjectDetails.map((s) => ({ label: s.name, value: s.code }))" />
-        <div class="mod-chips" role="group" aria-label="模块筛选">
+        <!-- 模块：数量少时用 chips（一眼扫过），多时用下拉（行测 6 个 / 高项 24 章
+             平铺会把手机端撑成三四行，题都看不到几题） -->
+        <div v-if="!manyModules" class="mod-chips" role="group" aria-label="模块筛选">
           <n-button size="small" :disabled="mastering" :aria-pressed="!moduleFilter"
             :type="!moduleFilter ? 'primary' : 'default'" @click="moduleFilter = null">全部</n-button>
           <n-button v-for="m in modules" :key="m.code" size="small" :disabled="mastering"
@@ -247,6 +270,9 @@ onBeforeUnmount(() => {
             {{ m.name }}<template v-if="modCount(m.code)"> · {{ modCount(m.code) }}</template>
           </n-button>
         </div>
+        <n-select v-else v-model:value="moduleFilter" class="module-select" aria-label="错题模块"
+          :input-props="{ 'aria-label': '错题模块' }" :disabled="mastering" :options="moduleOptions"
+          placeholder="全部模块" />
         <div class="mastered-seg" role="group" aria-label="错题状态">
           <n-button size="small" :disabled="mastering" :aria-pressed="!showMastered"
             :type="!showMastered ? 'primary' : 'default'" @click="showMastered = false">
@@ -277,8 +303,8 @@ onBeforeUnmount(() => {
         <div class="anscard">
           <button v-for="(it, i) in items" :key="it.question.id" type="button" class="cell"
             :class="{ answered: it.mastered, current: i === idx }"
-            :title="`${it.question.year} 年 · 真题第 ${it.question.number} 题`"
-            :aria-label="`第 ${i + 1} 项，${it.question.year} 年真题第 ${it.question.number} 题`"
+            :title="`${it.question.year ? it.question.year + ' 年 · ' : ''}${it.question.number ? '真题第 ' + it.question.number + ' 题' : '真题'}`"
+            :aria-label="`第 ${i + 1} 项，${it.question.year ? it.question.year + ' 年' : ''}真题${it.question.number ? '第 ' + it.question.number + ' 题' : ''}`"
             :aria-current="i === idx ? 'step' : undefined" :disabled="mastering"
             @click="goto(i)">
             {{ i + 1 }}
@@ -294,7 +320,7 @@ onBeforeUnmount(() => {
         <div class="wb-meta">
           <n-tag type="error" size="small">错 {{ item.wrong_count }} 次</n-tag>
           <n-tag v-for="kp in item.question.kps || []" :key="kp" size="small" :bordered="false" class="wb-kp-tag"
-            role="button" :aria-pressed="kpFilter === kp" title="点击筛选该考点的错题"
+            role="button" :aria-pressed="kpFilter === kp" :title="`点击筛选该考点的错题：${kp}`"
             @click="pickKp(kp)">{{ kp }}</n-tag>
           <n-tag v-if="item.question.disputed" type="warning" size="small">答案存在版本争议</n-tag>
           <n-tag v-if="item.mastered" type="success" size="small">已消灭</n-tag>
@@ -306,7 +332,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="wb-sub">
           <span class="muted meta-text">
-            {{ item.question.year }} 年 · {{ item.module.name }} · 第 {{ item.question.number }} 题
+            {{ item.question.year ? item.question.year + ' 年 · ' : '' }}{{ item.module.name }}{{ item.question.number ? ' · 第 ' + item.question.number + ' 题' : '' }}
             · 最近做错 {{ (item.last_wrong_at || '').replace('T', ' ').slice(0, 16) }}
           </span>
           <div v-if="items.length > 1" class="nav-strip">
@@ -368,6 +394,9 @@ onBeforeUnmount(() => {
 .subject-select :deep(.n-base-selection) { min-height: 32px; }
 .mod-chips { display: flex; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
 .mod-chips .n-button { min-height: 32px; font-size: 12.5px; padding: 0 8px; }
+/* 模块多时用下拉：一行一个，宽度自适（不抢「待巩固/已消灭」分段的位置） */
+.module-select { flex: 1; min-width: 140px; max-width: 260px; }
+.module-select :deep(.n-base-selection) { min-height: 32px; font-size: 12.5px; }
 .mastered-seg { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; padding: 3px; border-radius: 8px; background: var(--line-soft); margin-left: auto; }
 .mastered-seg .n-button { min-height: 32px; font-size: 12.5px; padding: 0 10px; }
 .wb-filters .n-button { min-width: 0; }
@@ -377,11 +406,13 @@ onBeforeUnmount(() => {
 .nav-grid { padding: 12px 14px; margin-bottom: 12px; display: none; }
 .nav-grid.open { display: block; }
 .wb-card { padding: 14px 16px; margin-bottom: 14px; }
-.wb-meta { display: flex; align-items: center; gap: 8px; }
+.wb-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .wb-sub { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; min-width: 0; }
 .nav-strip { display: flex; align-items: center; gap: 2px; flex: none; }
 .nav-strip .n-button { min-height: 28px; padding: 0 6px; }
-.wb-kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); cursor: pointer; }
+.wb-kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); cursor: pointer; max-width: 100%; min-width: 0; }
+/* 考点名可能很长（会计职称/行测的长知识点），限制单标签宽度并省略，避免撑破整行 */
+.wb-kp-tag :deep(.n-tag__content) { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .meta-text { font-size: 12.5px; min-width: 0; }
 .verdict { margin-top: 8px; font-size: 14px; padding: 8px 12px; background: var(--line-soft); border-radius: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; }
 .kp-link { border: none; background: none; cursor: pointer; margin-left: auto; padding: 6px 4px 6px 12px; font-size: 13px; color: var(--blue); min-height: 36px; }
@@ -390,13 +421,16 @@ onBeforeUnmount(() => {
 .toggle { cursor: pointer; user-select: none; }
 .anscard .cell { width:44px; height:44px; flex-shrink:0; font-family:inherit; }
 @media (max-width:768px) {
-  /* 行1：科目下拉 + 待巩固/已消灭；行2：模块 chips */
+  /* 行1：科目下拉 + 待巩固/已消灭；行2：模块筛选（chips 或下拉） */
   .wb-filters { flex-wrap: wrap; gap: 8px; }
   .subject-select { width: 120px; }
   .mastered-seg { flex: 1; margin-left: 0; }
   .mod-chips { order: 3; flex-basis: 100%; }
+  .module-select { order: 3; flex-basis: 100%; max-width: none; }
   .wb-sub { flex-wrap: wrap; }
   .meta-text { flex-basis: 100%; }
   .wb-card { padding:12px; }
+  /* 移动端：标签换行后，按钮不再右推，改为自然靠左排布 */
+  .master-action { margin-left: 0; }
 }
 </style>

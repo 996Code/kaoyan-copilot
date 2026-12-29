@@ -3,20 +3,26 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { NButton, NCard, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
-import { getTrack } from '../track.js'
+import { getTrack, trackCfg } from '../track.js'
+import { watchTrack } from '../composables/useTrack'
 import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
 import AppIcon from '../components/AppIcon.vue'
 import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
+import { isObjective } from '../qtype'
 
 const message = useMessage()
 
 const loading = ref(true)
 const cards = ref([])
 const idx = ref(0)
-const isGaoxiang = getTrack() === 'gaoxiang'
+/** 功能开关（track.js 镜像配置） */
+const caps = computed(() => {
+  const f = (trackCfg(getTrack()).features) || {}
+  return { vocab: !!f.vocab, knowledgeCards: !!f.knowledge_cards }
+})
 const myAnswer = ref(null)
 
 /* ---------- 收藏题：复习流里也可标记重点（与练习/错题/报告同一份名单） ---------- */
@@ -51,6 +57,12 @@ const card = computed(() => cards.value[idx.value] || null)
 const maxFc = computed(() => Math.max(1, ...forecast.value.map(d => d.total)))
 const finished = computed(() => !loading.value && cards.value.length > 0 && idx.value >= cards.value.length)
 const dueLeft = ref({ wrong_question: 0, word: 0 })
+/** 当前筛选下的到期总数（队列一次只取前 40 张，用它解释「本轮 N / 共 M」） */
+const totalDue = computed(() => {
+  const d = dueLeft.value
+  if (cardFilter.value) return d[cardFilter.value] || 0
+  return (d.wrong_question || 0) + (d.word || 0) + (d.knowledge || 0)
+})
 
 async function load() {
   if (submitting.value || ratingWord.value) return
@@ -59,8 +71,10 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const qp = filter ? `&card_type=${filter}` : '' + (getTrack() ? `&track=${getTrack()}` : '')
-    const data = await api(`/api/review/queue?limit=40${qp}`)
+    // card_type 与 track 要同时带上：只带 card_type 会把别的考试域的错题卡也捞进来
+    const qp = new URLSearchParams({ limit: '40', track: getTrack() || 'kaoyan' })
+    if (filter) qp.set('card_type', filter)
+    const data = await api(`/api/review/queue?${qp}`)
     if (version !== loadVersion) return
     cards.value = data.cards
     dueLeft.value = data.due_counts
@@ -86,7 +100,7 @@ async function loadForecast() {
   forecastLoading.value = true
   forecastError.value = ''
   try {
-    forecast.value = await api('/api/review/forecast')
+    forecast.value = await api(`/api/review/forecast?track=${getTrack() || 'kaoyan'}`)
   } catch (e) {
     if (e.status !== 401) {
       forecastError.value = e.message
@@ -112,7 +126,7 @@ function groupOf(c) {
   const q = c.question
   if (!q || (!q.group_material && !q.group_options && !q.group_image && !q.group_title)) return null
   return {
-    gtype: q.group_options ? 'matching' : /\{\{\d+\}\}/.test(q.group_material || '') ? 'cloze' : 'reading',
+    gtype: q.group_gtype || (q.group_options ? 'matching' : /\{\{\d+\}\}/.test(q.group_material || '') ? 'cloze' : 'reading'),
     title: q.group_title, material: q.group_material,
     options: q.group_options, material_image: q.group_image,
   }
@@ -172,12 +186,23 @@ function onKey(e) {
   const letters = ['a', 'b', 'c', 'd', 'e']
   if (card.value.card_type === 'wrong_question' && !result.value) {
     const q = card.value.question
-    if (q.qtype === 'single_choice' && q.options) {
+    const qt = q.qtype
+    const isMulti = qt === 'multi_choice' || qt === 'uncertain'
+    if (isObjective(qt) && q.options) {
       const li = letters.indexOf(e.key.toLowerCase())
       const ni = Number(e.key) >= 1 && Number(e.key) <= 5 ? Number(e.key) - 1 : -1
       const i = li >= 0 ? li : ni
       if (i >= 0 && i < q.options.length) {
-        myAnswer.value = q.options[i].key
+        const key = q.options[i].key
+        if (isMulti) {
+          const cur = Array.isArray(myAnswer.value) ? [...myAnswer.value] : []
+          const at = cur.indexOf(key)
+          if (at >= 0) cur.splice(at, 1)
+          else cur.push(key)
+          myAnswer.value = cur.sort()
+        } else {
+          myAnswer.value = key
+        }
         e.preventDefault(); return
       }
     }
@@ -198,6 +223,8 @@ onMounted(() => {
   loadFavorites()
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+// 切换考试体系 → 复习队列重拉（错题卡按域过滤，单词/知识卡按域开关显示）
+watchTrack(() => load())
 </script>
 
 <template>
@@ -212,18 +239,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <n-button size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'wrong_question' ? 'primary' : 'default'" @click="cardFilter = 'wrong_question'; load()">
           错题卡 {{ dueLeft.wrong_question }}
         </n-button>
-        <n-button v-if="!isGaoxiang" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'word' ? 'primary' : 'default'" @click="cardFilter = 'word'; load()">
+        <n-button v-if="caps.vocab" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'word' ? 'primary' : 'default'" @click="cardFilter = 'word'; load()">
           单词卡 {{ dueLeft.word }}
         </n-button>
-        <n-button v-if="!isGaoxiang && dueLeft.knowledge" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'knowledge' ? 'primary' : 'default'" @click="cardFilter = 'knowledge'; load()">
-          <template v-if="!isGaoxiang">知识卡 {{ dueLeft.knowledge }}</template>
+        <n-button v-if="caps.knowledgeCards && dueLeft.knowledge" size="small" :disabled="loading || submitting || ratingWord" :type="cardFilter === 'knowledge' ? 'primary' : 'default'" @click="cardFilter = 'knowledge'; load()">
+          知识卡 {{ dueLeft.knowledge }}
         </n-button>
       </div>
 
       <div v-if="forecast.length" class="fc panel">
         <div class="fc-head">
           <span class="fc-title">未来 7 天复习压力</span>
-          <span class="fc-legend muted"><span><i class="seg wr"></i>错题</span><span><i class="seg wd"></i>单词</span><span><i class="seg kn"></i>知识</span></span>
+          <span class="fc-legend muted"><span><i class="seg wr"></i>错题</span><span v-if="caps.vocab"><i class="seg wd"></i>单词</span><span v-if="caps.knowledgeCards"><i class="seg kn"></i>知识</span></span>
         </div>
         <div class="fc-bars">
           <div v-for="d in forecast" :key="d.date" class="fc-col" :title="`${d.date}：错题${d.wrong_question} 单词${d.word} 知识${d.knowledge}`">
@@ -243,12 +270,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <div v-if="loading" style="display:flex;justify-content:center;padding:80px 0"><n-spin size="large" /></div>
 
     <div v-else-if="loadError" class="error-state" role="alert">{{ loadError }} <n-button @click="load">重试复习队列</n-button></div>
-    <n-empty v-else-if="!cards.length" description="当前没有到期卡片 记忆状态良好，去做点新题或背新词吧"
+    <n-empty v-else-if="!cards.length"
+      :description="caps.vocab ? '当前没有到期卡片 记忆状态良好，去做点新题或背新词吧' : '当前没有到期卡片 记忆状态良好，去做点新题吧'"
       style="margin:60px 0">
       <template #extra>
         <div style="display:flex;gap:10px;justify-content:center">
           <n-button @click="$router.push('/practice')">去练习</n-button>
-          <n-button type="primary" @click="$router.push('/vocab')">背新词</n-button>
+          <n-button v-if="caps.vocab" type="primary" @click="$router.push('/vocab')">背新词</n-button>
         </div>
       </template>
     </n-empty>
@@ -259,6 +287,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <span v-if="dueLeft.wrong_question">错题待复习 {{ dueLeft.wrong_question }}</span>
         <span v-if="dueLeft.word">单词待复习 {{ dueLeft.word }}</span>
         <span>本轮正确 {{ stats.correctCount }}/{{ stats.done }}</span>
+        <!-- 「本轮只取前 40 张」这件事要说出来：否则 105 张到期只显示 40，用户以为只剩 40 -->
+        <span v-if="totalDue > cards.length" class="muted rv-more">
+          本轮取前 {{ cards.length }} 张，共 {{ totalDue }} 张到期（做完可再进下一轮）
+        </span>
       </div>
 
       <!-- 错题卡 -->
@@ -268,7 +300,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           <n-tag v-if="card.lapses > 0" type="warning" size="small">已遗忘 {{ card.lapses }} 次</n-tag>
           <n-tag v-if="card.question.disputed" type="warning" size="small">答案存在版本争议</n-tag>
           <span class="muted" style="font-size:12px">
-            {{ card.question.year }} 年 · 第 {{ card.question.number }} 题 · 第 {{ card.reps }} 次复习
+            {{ card.question.year ? card.question.year + ' 年 · ' : '' }}{{ card.question.number ? '第 ' + card.question.number + ' 题 · ' : '' }}第 {{ card.reps }} 次复习
           </span>
         </div>
 
@@ -383,6 +415,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
 <style scoped>
 .pstats { display:flex; flex-wrap:wrap; gap:10px 18px; font-size:13px; color:var(--t3); margin-bottom:10px; }
+.rv-more { font-size:12px; }
 .filter-bar { display:flex; gap:8px; margin:12px 0 4px; flex-wrap:wrap; }
 .filter-bar .n-button, .rv-actions .n-button { min-height:44px; }
 .error-state { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:14px 0; }

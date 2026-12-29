@@ -1,13 +1,14 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { NButton, NModal, NSpin, useDialog, useMessage } from 'naive-ui'
+import { NButton, NCheckbox, NModal, NSpin, useDialog, useMessage } from 'naive-ui'
 import { api } from '../api'
 import QuestionItem from '../components/QuestionItem.vue'
 import AppIcon from '../components/AppIcon.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
-import { subjectLabel } from '../track.js'
+import { isObjective } from '../qtype'
+import { paperShortTitle } from '../track.js'
 
 const props = defineProps({ paperId: { type: String, required: true } })
 const route = useRoute()
@@ -19,7 +20,6 @@ const loading = ref(true)
 const exam = ref(null)
 const paper = ref(null)
 const answers = reactive({}) // qid(str) -> answer
-const flat = ref([]) // [{q, group, sectionIndex}]
 const sections = ref([])
 const current = ref(0)
 const saving = ref(false)
@@ -28,6 +28,93 @@ const savedAt = ref('')
 const submitting = ref(false)
 const confirmSubmit = ref(false)
 const showCard = ref(false) // 移动端答题卡抽屉
+
+/* ---------- 选做题池（高项案例/论文：候选题里选 N 道作答） ---------- */
+const selection = ref({})     // {sectionId: [unitKey]}
+const choiceOpen = ref(false)
+const choiceSecId = ref(null)
+const choicePicks = ref([])
+
+/** 默认选法：服务端已按「默认选前 N 个」标好 selected；没标则取前 N 个 */
+function defaultSelection(secs) {
+  const sel = {}
+  for (const sec of secs || []) {
+    if (!sec.choose_count || !sec.units?.length) continue
+    const marked = sec.units.filter((u) => u.selected).map((u) => u.key)
+    sel[sec.id] = marked.length ? marked : sec.units.slice(0, sec.choose_count).map((u) => u.key)
+  }
+  return sel
+}
+
+const secById = computed(() => {
+  const m = {}
+  for (const s of paper.value?.sections || []) m[s.id] = s
+  return m
+})
+
+/** 该块是否属于当前选中的候选单元 */
+function unitAllowed(sec, block) {
+  if (!sec.choose_count || !sec.units?.length) return true
+  const picked = selection.value[sec.id]
+  if (!picked || !picked.length) return true
+  const key = block.unit?.key
+  if (!key) return true
+  return picked.includes(key)
+}
+
+/** 生效的分区（未选中的候选块不出现） */
+const visibleSections = computed(() =>
+  (paper.value?.sections || []).map((sec) => ({
+    ...sec,
+    blocks: (sec.blocks || []).filter((b) => unitAllowed(sec, b)),
+  })),
+)
+
+const choiceSections = computed(() =>
+  (paper.value?.sections || []).filter((s) => s.choose_count && s.units?.length),
+)
+const choiceSection = computed(() => secById.value[choiceSecId.value] || null)
+const choiceLimit = computed(() => choiceSection.value?.choose_count || 1)
+const choicePickedCount = computed(() => choicePicks.value.length)
+
+function openChoice(secId) {
+  choiceSecId.value = secId
+  choicePicks.value = [...(selection.value[secId] || [])]
+  choiceOpen.value = true
+}
+function togglePick(key) {
+  const arr = choicePicks.value
+  const i = arr.indexOf(key)
+  if (i >= 0) { arr.splice(i, 1); return }
+  if (arr.length >= choiceLimit.value) {
+    message.warning(`本部分最多选 ${choiceLimit.value} 道`)
+    return
+  }
+  arr.push(key)
+}
+async function confirmChoice() {
+  const secId = choiceSecId.value
+  selection.value = { ...selection.value, [secId]: [...choicePicks.value] }
+  choiceOpen.value = false
+  await persistSelection()
+}
+/** 保存选择并重新拉卷（服务端会按新选择裁剪题目） */
+async function persistSelection() {
+  if (!exam.value || exam.value.status !== 'in_progress') return
+  try {
+    await api(`/api/exams/${exam.value.id}/answers`, {
+      method: 'PUT',
+      body: { answers: { ...answers }, chosen_units: choicePayload() },
+    })
+    const data = await api(`/api/exams/${exam.value.id}`)
+    paper.value = data.paper
+    const idx = flat.value.findIndex((it) => !answers[String(it.q.id)])
+    current.value = idx >= 0 ? idx : 0
+    savedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+  } catch (e) {
+    message.error(String(e.message || e))
+  }
+}
 
 /* ---------- 标记本题：模考内的记号笔（答题卡红点角标），按卷存本地 ---------- */
 const flagged = reactive(new Set())
@@ -58,10 +145,21 @@ async function load() {
   exam.value = data.exam
   paper.value = data.paper
   sections.value = data.paper.sections
+  selection.value = defaultSelection(data.paper.sections)
   serverOffset = Date.now() - new Date(data.exam.server_now).getTime()
 
+  flagged.clear()
+  loadFlags()
+  Object.assign(answers, data.answers || {})
+  const firstUnanswered = flat.value.findIndex((it) => !answers[String(it.q.id)])
+  current.value = firstUnanswered >= 0 ? firstUnanswered : 0
+  loading.value = false
+}
+
+/** 当前生效的题目序列（选做题池只含选中的候选） */
+const flat = computed(() => {
   const list = []
-  data.paper.sections.forEach((sec, si) => {
+  visibleSections.value.forEach((sec, si) => {
     sec.blocks.forEach((b) => {
       if (b.kind === 'group') {
         b.group.questions.forEach((q) => list.push({ q, group: b.group, sectionIndex: si }))
@@ -70,14 +168,8 @@ async function load() {
       }
     })
   })
-  flat.value = list
-  flagged.clear()
-  loadFlags()
-  Object.assign(answers, data.answers || {})
-  const firstUnanswered = list.findIndex((it) => !answers[String(it.q.id)])
-  current.value = firstUnanswered >= 0 ? firstUnanswered : 0
-  loading.value = false
-}
+  return list
+})
 
 /* ---------- 倒计时 ---------- */
 function tick() {
@@ -105,7 +197,10 @@ async function saveNow() {
   if (!exam.value || exam.value.status !== 'in_progress') return
   saving.value = true
   try {
-    await api(`/api/exams/${exam.value.id}/answers`, { method: 'PUT', body: { answers: { ...answers } } })
+    await api(`/api/exams/${exam.value.id}/answers`, {
+      method: 'PUT',
+      body: { answers: { ...answers }, chosen_units: choicePayload() },
+    })
     savedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
     saveFailed.value = false
     return true
@@ -115,6 +210,13 @@ async function saveNow() {
   } finally {
     saving.value = false
   }
+}
+
+/** 选做题选择（服务端按此裁剪题目） */
+function choicePayload() {
+  const payload = {}
+  for (const [k, v] of Object.entries(selection.value)) if (v?.length) payload[k] = v
+  return payload
 }
 
 /* ---------- 当前题目 ---------- */
@@ -127,7 +229,6 @@ const sectionName = computed(() => {
   if (paper.value?.name && paper.value.name.indexOf(name) >= 0) return ''
   return name
 })
-
 const clozeBlanks = computed(() => {
   // 完形：题号 -> 字母
   const map = {}
@@ -166,13 +267,26 @@ function onKey(e) {
   if (typing) return
   const q = item.value?.q
   const letters = ['a', 'b', 'c', 'd', 'e']
-  if (q && q.qtype === 'single_choice') {
+  const qt = q?.qtype
+  const isMulti = qt === 'multi_choice' || qt === 'uncertain'
+  const isObj = isObjective(qt)
+  if (q && isObj) {
     const li = letters.indexOf(e.key.toLowerCase())
     const ni = Number(e.key) >= 1 && Number(e.key) <= 5 ? Number(e.key) - 1 : -1
     const idx = li >= 0 ? li : ni
     if (idx >= 0 && q.options && idx < q.options.length) {
       const key = q.options[idx].key
-      answers[String(q.id)] = answers[String(q.id)] === key ? null : key
+      const id = String(q.id)
+      if (isMulti) {
+        // 多选/不定项：字母键切换勾选（模考不自动提交，交卷统一判）
+        const cur = Array.isArray(answers[id]) ? [...answers[id]] : []
+        const at = cur.indexOf(key)
+        if (at >= 0) cur.splice(at, 1)
+        else cur.push(key)
+        answers[id] = cur.sort()
+      } else {
+        answers[id] = answers[id] === key ? null : key
+      }
       e.preventDefault()
       return
     }
@@ -202,7 +316,10 @@ async function doSubmit(auto = false) {
   confirmSubmit.value = false
   clearTimeout(saveTimer)
   try {
-    await api(`/api/exams/${exam.value.id}/submit`, { method: 'POST', body: { answers: { ...answers } } })
+    await api(`/api/exams/${exam.value.id}/submit`, {
+      method: 'POST',
+      body: { answers: { ...answers }, chosen_units: choicePayload() },
+    })
     router.replace(`/report/${exam.value.id}`)
   } catch (e) {
     dialog.error({ title: '交卷失败', content: String(e.message || e) })
@@ -238,8 +355,13 @@ watch(() => props.paperId, async (val, old) => {
   Object.keys(answers).forEach((k) => delete answers[k])
   exam.value = null
   paper.value = null
-  flat.value = []
   sections.value = []
+  selection.value = {}
+  // 选做弹窗也要重置：它的候选项属于上一张卷的分区。
+  // 换卷后继续开着 → 标题空（「选择作答题目（）」）、底部计数错乱（「已选 3/1」）。
+  choiceOpen.value = false
+  choiceSecId.value = null
+  choicePicks.value = []
   current.value = 0
   flagged.clear()
   await boot()
@@ -261,7 +383,7 @@ onBeforeUnmount(() => {
       <div class="exam-topbar">
         <button class="exit-btn" @click="exitExam" title="保存并退出" aria-label="保存并退出">‹</button>
         <div class="et-left">
-          <b><span class="pn-full">{{ paper.name }}</span><span class="pn-short">{{ paper.source === 'ai' ? 'AI 模拟卷' : `${paper.year} ${subjectLabel(paper.subject_code)}真题` }}</span></b>
+          <b><span class="pn-full">{{ paper.name }}</span><span class="pn-short">{{ paperShortTitle(paper) }}</span></b>
           <span class="muted et-section">{{ sectionName }}</span>
         </div>
         <div class="et-right">
@@ -279,6 +401,15 @@ onBeforeUnmount(() => {
         <span role="status" :class="{ 'save-failed': saveFailed }">{{ saveFailed ? '保存失败，请重试' : saving ? '保存中' : savedAt ? '已保存' : '自动保存' }}</span>
       </div>
       <div class="exam-body">
+        <!-- 选做题池提示条（高项案例/论文：候选题里选 N 道作答） -->
+        <div v-if="choiceSections.length" class="choice-bar">
+          <div v-for="sec in choiceSections" :key="sec.id" class="choice-item">
+            <span class="ci-text">{{ sec.choice_note || `本部分从 ${sec.units.length} 道候选中选 ${sec.choose_count} 道作答` }}</span>
+            <n-button size="small" quaternary @click="openChoice(sec.id)">
+              {{ (selection[sec.id]?.length || 0) }}/{{ sec.choose_count }} · 选择
+            </n-button>
+          </div>
+        </div>
         <!-- 顶部信息行：左＝分区说明，右＝答题卡（桌面默认收成一枚按钮，点开向下弹出题号网格）；
              移动端答题卡仍是底部抽屉（见 .card-fab / .anscard-close） -->
         <div class="exam-head-row">
@@ -293,13 +424,13 @@ onBeforeUnmount(() => {
             </button>
             <div class="anscard-close" @click="showCard = false">收起 ✕</div>
             <div class="anscard-body">
-              <template v-for="(sec, si) in sections" :key="sec.id">
+              <template v-for="(sec, si) in visibleSections" :key="sec.id">
                 <div class="section-title">{{ sec.name }}</div>
                 <div class="anscard">
                   <template v-for="(it, idx) in flat" :key="it.q.id">
                     <div v-if="it.sectionIndex === si" class="cell"
                       :class="{ answered: answers[String(it.q.id)] != null && answers[String(it.q.id)] !== '', current: idx === current }"
-                      @click="goto(idx)">{{ it.q.number }}<i v-if="flagged.has(String(it.q.id))" class="flag-dot"></i></div>
+                      @click="goto(idx)">{{ it.q.pos ?? it.q.number }}<i v-if="flagged.has(String(it.q.id))" class="flag-dot"></i></div>
                   </template>
                 </div>
               </template>
@@ -342,9 +473,47 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 交卷确认 -->
-      <n-modal v-model:show="confirmSubmit" preset="dialog" title="确认交卷？"
-        :content="`还有 ${flat.length - answeredCount} 题未作答，交卷后立即出分。`"
-        positive-text="交卷" negative-text="继续作答" @positive-click="doSubmit()" />
+      <n-modal v-model:show="confirmSubmit" preset="card" title="确认交卷？" class="modal-w-sm">
+        <div class="confirm-body">
+          <p class="confirm-line">
+            共 <b>{{ flat.length }}</b> 题，已作答 <b>{{ answeredCount }}</b> 题。
+          </p>
+          <p v-if="flat.length - answeredCount > 0" class="confirm-line warn">
+            还有 <b>{{ flat.length - answeredCount }}</b> 题未作答，未作答按 0 分计。
+          </p>
+          <p v-else class="confirm-line ok">全部作答完成，交卷后立即出分。</p>
+        </div>
+        <template #footer>
+          <div class="modal-actions">
+            <n-button @click="confirmSubmit = false">继续作答</n-button>
+            <n-button type="primary" :loading="submitting" @click="doSubmit()">确认交卷</n-button>
+          </div>
+        </template>
+      </n-modal>
+
+      <!-- 选做题候选选择 -->
+      <n-modal v-model:show="choiceOpen" preset="card" class="modal-w-md modal-scroll"
+        :title="`选择作答题目（${choiceSection?.name || ''}）`">
+        <div v-if="choiceSection" class="choice-modal">
+          <p class="choice-note">{{ choiceSection.choice_note }}</p>
+          <label v-for="u in choiceSection.units" :key="u.key" class="choice-row"
+            :class="{ picked: choicePicks.includes(u.key), disabled: !choicePicks.includes(u.key) && choicePickedCount >= choiceLimit }">
+            <n-checkbox :checked="choicePicks.includes(u.key)" @update:checked="togglePick(u.key)" />
+            <span class="cr-main">
+              <span class="cr-title">{{ u.title }}</span>
+              <span v-if="u.preview" class="cr-preview muted">{{ u.preview }}</span>
+            </span>
+            <span class="cr-score muted">{{ u.score }} 分 · {{ u.count }} 小问</span>
+          </label>
+        </div>
+        <template #footer>
+          <div class="modal-actions">
+            <span class="choice-count muted">已选 {{ choicePickedCount }}/{{ choiceLimit }}</span>
+            <n-button @click="choiceOpen = false">取消</n-button>
+            <n-button type="primary" :disabled="choicePickedCount === 0" @click="confirmChoice">确定</n-button>
+          </div>
+        </template>
+      </n-modal>
 
       <div v-if="showCard" class="card-backdrop" @click="showCard = false"></div>
       <!-- 移动端答题卡浮钮 -->
@@ -358,9 +527,35 @@ onBeforeUnmount(() => {
 <style scoped>
 .exam-page { min-height: 100vh; background: var(--card); }
 .loading-center { display: flex; justify-content: center; padding-top: 120px; }
+.confirm-body { display: grid; gap: 6px; }
+.confirm-line { margin: 0; font-size: 13.5px; line-height: 1.75; color: var(--t2); }
+.confirm-line b { color: var(--t1); font-variant-numeric: tabular-nums; }
+.confirm-line.warn { color: var(--warn-ink); }
+.confirm-line.warn b { color: var(--warn-ink); }
+.confirm-line.ok { color: var(--ok-ink); }
 .anscard .cell { position: relative; }
 .flag-dot { position: absolute; top: 2px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: var(--bad); }
 .qn-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+/* 选做题池提示条 */
+.choice-bar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.choice-item { display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px; background: var(--blue-bg); border: 1px solid var(--blue-line);
+  border-radius: var(--r-btn); }
+.ci-text { flex: 1; min-width: 200px; font-size: 13px; color: var(--blue-deep); line-height: 1.6; }
+.choice-item :deep(.n-button) { min-height: 32px; color: var(--blue-deep); }
+/* 候选选择弹窗 */
+.choice-modal { display: grid; gap: 8px; }
+.choice-note { margin: 0 0 4px; font-size: 13px; line-height: 1.7; color: var(--t2); }
+.choice-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--r-btn); cursor: pointer; transition: all .15s ease; }
+.choice-row:hover { border-color: var(--blue-line); }
+.choice-row.picked { border-color: var(--blue); background: var(--blue-bg); }
+.choice-row.disabled { opacity: .5; cursor: not-allowed; }
+.cr-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.cr-title { font-size: 14px; color: var(--t1); overflow-wrap: anywhere; }
+.cr-preview { font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.cr-score { font-size: 12px; white-space: nowrap; }
+.choice-count { margin-right: auto; font-size: 13px; }
 .exam-topbar { position: sticky; top: 0; z-index: 15; display: flex; align-items: center; gap: 12px;
   padding: 10px 20px; background: var(--card); border-bottom: 1px solid var(--line-soft); }
 .exit-btn { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: var(--r-btn);
@@ -413,7 +608,10 @@ onBeforeUnmount(() => {
     max-height: 68dvh; border-radius: 12px 12px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom));
     transform: translateY(110%); visibility: hidden; pointer-events: none; transition: transform .2s ease;
     overflow: auto; background: var(--bg); }
-  .anscard-pane.open { transform: translateY(0); visibility: visible; pointer-events: auto; }
+  /* 抽屉必须**压过**自己的遮罩（.card-backdrop z=49）。
+     桌面态的 `.anscard-pane.open { z-index: 31 }` 特指度更高，会把这里的 50 顶掉 →
+     手机上抽屉被遮罩盖住，点格子点不动。 */
+  .anscard-pane.open { z-index: 50; transform: translateY(0); visibility: visible; pointer-events: auto; }
   .anscard-head { display: none; }
   .anscard-body { display: block; position: static; right: auto; top: auto; width: auto;
     max-height: none; overflow: visible; border-top: none; padding: 14px; box-shadow: none;
@@ -441,5 +639,11 @@ onBeforeUnmount(() => {
   .et-right .n-button { min-height: 44px; }
   .exam-progress-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 14px;
     color: var(--t2); font-size: 12px; border-bottom: 1px solid var(--line-soft); }
+  /* 选做题池：手机上说明文字与按钮各占一行，按钮做足触摸高度 */
+  .choice-item { flex-direction: column; align-items: stretch; gap: 8px; }
+  .choice-item :deep(.n-button) { min-height: 44px; width: 100%; }
+  .ci-text { min-width: 0; }
+  .choice-row { padding: 12px; }
+  .cr-score { font-size: 12px; }
 }
 </style>

@@ -5,19 +5,67 @@ import vm from 'node:vm'
 import { computed, reactive, ref, nextTick, watch } from 'vue'
 import { parse } from '@vue/compiler-sfc'
 
+// track.js 读 document.cookie / localStorage 判当前考试域 —— node 环境没有 DOM，给个最小桩
+globalThis.document = globalThis.document || { cookie: '' }
+globalThis.localStorage = globalThis.localStorage || {
+  getItem: () => null,
+  setItem: () => {},
+}
+
+/** 被测视图可能 import 的模块 → 真实加载后注入 vm 上下文（不 mock 行为） */
+const MOD_REGISTRY = {
+  '../qtype': '../qtype.js',
+  '../qtype.js': '../qtype.js',
+  '../track': '../track.js',
+  '../track.js': '../track.js',
+  '../matflow': '../matflow.js',
+  '../matflow.js': '../matflow.js',
+  '../memory': '../memory.js',
+  '../memory.js': '../memory.js',
+  '../composables/useTrack': '../composables/useTrack.js',
+  '../composables/useTrack.js': '../composables/useTrack.js',
+}
+
+const mods = {}
+for (const [key, path] of Object.entries(MOD_REGISTRY)) {
+  mods[key] = await import(new URL(path, import.meta.url).href)
+}
+// markdown.js 引 katex 的 css，node 加载不了 → 这里只提供 renderRich 桩（仅模板里用）
+mods['../markdown'] = { renderRich: (t) => String(t || '') }
+mods['../markdown.js'] = mods['../markdown']
+
+/** 把 import 语句换成「从注入的模块里解构」，其余逻辑原样在 vm 里跑 */
+function inlineImports(script) {
+  return script.replace(
+    /^import\s+([\s\S]*?)\s+from\s+['"]([^'"]+)['"]\s*$/gm,
+    (_m, named, path) => {
+      const mod = mods[path]
+      if (!mod) return '' // 外部模块（vue / naive-ui 等）由上下文提供
+      const names = named.replace(/[{}]/g, '').split(',').map((s) => s.trim()).filter(Boolean)
+      const alias = names.map((n) => {
+        const [orig, as] = n.split(/\s+as\s+/).map((s) => s.trim())
+        return as ? `${orig}: ${as}` : orig
+      }).join(', ')
+      return `const { ${alias} } = __mods[${JSON.stringify(path)}];`
+    },
+  )
+}
+
 function setupView(file, api = async () => ({})) {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8')
   const { descriptor } = parse(source)
-  const script = descriptor.scriptSetup.content.replace(/^import[\s\S]*?from ['"][^'"]+['"]\s*$/gm, '')
+  const script = inlineImports(descriptor.scriptSetup.content)
   const mounted = []
   const context = vm.createContext({
     computed, reactive, ref, watch, api,
+    __mods: mods,
     onMounted: (fn) => mounted.push(fn),
+    onBeforeUnmount: () => {},
     defineProps: () => ({ examId: '1' }),
     useRouter: () => ({ replace() {} }),
     useMessage: () => ({ success() {}, error() {} }),
     useDialog: () => ({ warning() {}, error() {} }),
-    localStorage: { getItem: () => '1' },
+    localStorage: { getItem: () => '1', setItem: () => {} },
     window: { innerWidth: 375, scrollTo() {} },
   })
   vm.runInContext(script, context)
@@ -27,6 +75,12 @@ function setupView(file, api = async () => ({})) {
 test('History uses the subject endpoint, not abbreviations in the paper name', async () => {
   const view = setupView('HistoryView.vue', async (path) => {
     if (path.endsWith('history')) return []
+    if (path.endsWith('/api/subjects')) {
+      return [
+        { code: 'gz199', name: '199 管理类联考综合能力', track: 'kaoyan' },
+        { code: 'en2', name: '考研英语（二）', track: 'kaoyan' },
+      ]
+    }
     if (path.endsWith('gz199')) return [{ id: 10, year: 2025, name: '管理类专业学位联考综合能力' }]
     return [{ id: 20, year: 2025, name: '英语（二）' }]
   })

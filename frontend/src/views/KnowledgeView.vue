@@ -1,22 +1,40 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getTrack } from '../track.js'
+import { getTrack, subjectLabel, subjectsForTrack, trackCfg } from '../track.js'
 import { NButton, NCard, NEmpty, NProgress, NSpin, useMessage } from 'naive-ui'
 import { api } from '../api'
 import { renderRich } from '../markdown'
 import AppIcon from '../components/AppIcon.vue'
 import WritingView from './WritingView.vue'
 import KpMastery from '../components/KpMastery.vue'
+import { watchTrack } from '../composables/useTrack'
 
 const message = useMessage()
 const route = useRoute()
 const router = useRouter()
 const loading = ref(true)
 // 页内页签：知识卡片 / 考点掌握 / 写作模板，支持 ?tab=kp|writing 深链
-// 高项域暂只有考点掌握（卡片/写作模板是考研内容）
-const isGaoxiang = getTrack() === 'gaoxiang'
-const pageTab = ref(isGaoxiang ? 'kp' : (['kp', 'writing'].includes(route.query.tab) ? route.query.tab : 'cards'))
+// 各页签由考试域配置决定（高项/会计/公考只有考点掌握）
+// 域配置跟着当前考试体系走（响应式）——切体系后页签可用性同步变化
+const cfg = computed(() => trackCfg(getTrack()))
+const hasCards = computed(() => !!cfg.value.features?.knowledge_cards)
+const hasWriting = computed(() => !!cfg.value.features?.writing_templates)
+const hasKp = computed(() => !!cfg.value.features?.kp_mastery)
+const defaultTab = computed(() => (hasCards.value ? 'cards' : (hasKp.value ? 'kp' : 'cards')))
+const pageTab = ref('')
+// 深链 ?tab= 优先；否则用当前域的默认页签
+watch(
+  [() => route.query.tab, defaultTab, hasCards, hasWriting, hasKp],
+  ([q, def, c, w, k]) => {
+    const allowed = q === 'kp' && k ? 'kp'
+      : q === 'writing' && w ? 'writing'
+      : q === 'cards' && c ? 'cards'
+      : def
+    if (allowed !== pageTab.value) pageTab.value = allowed
+  },
+  { immediate: true }
+)
 const groups = ref([])
 const loadError = ref('')
 const failedCategory = ref(null)
@@ -34,7 +52,7 @@ import { reactive } from 'vue'
 const finished = computed(() => active.value && cards.value.length && idx.value >= cards.value.length)
 const card = computed(() => cards.value[idx.value] || null)
 
-const subjectName = (code) => (code === 'gz199' ? '管综' : '英二')
+const subjectName = (code) => subjectLabel(code)
 const grouped = computed(() => {
   const by = {}
   for (const g of groups.value) {
@@ -52,7 +70,10 @@ async function loadOverview() {
   failedCategory.value = null
   active.value = null
   try {
-    groups.value = await api('/api/knowledge/overview')
+    const all = await api('/api/knowledge/overview')
+    // 只显示当前考试体系的知识卡（后端 overview 不按域过滤，这里按科目 code 过滤）
+    const codes = new Set(subjectsForTrack(await api('/api/subjects')).map((s) => s.code))
+    groups.value = (all || []).filter((g) => codes.has(g.subject_code))
     // 知识卡↔题目打通：支持 /knowledge?subject=gz199&module=math 深链（错题本等入口跳入）
     const qs = route.query
     if (qs.subject && qs.module) {
@@ -163,6 +184,8 @@ onMounted(async () => {
   loadOverview()
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+// 切换考试体系 → 知识页重载（卡片分组属于当前体系）
+watchTrack(() => loadOverview())
 </script>
 
 <template>
@@ -170,13 +193,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <!-- 总览 -->
     <template v-if="!active">
       <div class="kb-head">
-        <h1 class="page-h2">{{ isGaoxiang ? '考点掌握' : '知识速成卡' }}</h1>
-        <span class="sub">{{ isGaoxiang ? '按教程考点统计正确率，薄弱在前 · 点考点直达待巩固错题' : '公式 / 技法 / 谬误 / 句型，标记熟悉度即进 FSRS 复习队列' }}</span>
+        <h1 class="page-h2">{{ pageTab === 'kp' ? '考点掌握' : (pageTab === 'writing' ? '写作模板' : '知识速成卡') }}</h1>
+        <span class="sub">{{ pageTab === 'kp' ? '按考点统计正确率，薄弱在前 · 点考点直达待巩固错题' : (pageTab === 'writing' ? '常考结构与范文骨架，直接套用' : '公式 / 技法 / 谬误 / 句型，标记熟悉度即进 FSRS 复习队列') }}</span>
       </div>
-      <div v-if="!isGaoxiang" class="page-seg" role="group" aria-label="知识板块">
-      <n-button v-if="!isGaoxiang" size="small" :aria-pressed="pageTab === 'cards'" :type="pageTab === 'cards' ? 'primary' : 'default'" @click="pageTab = 'cards'">知识卡片</n-button>
-      <n-button size="small" :aria-pressed="pageTab === 'kp'" :type="pageTab === 'kp' ? 'primary' : 'default'" @click="pageTab = 'kp'">考点掌握</n-button>
-      <n-button v-if="!isGaoxiang" size="small" :aria-pressed="pageTab === 'writing'" :type="pageTab === 'writing' ? 'primary' : 'default'" @click="pageTab = 'writing'">写作模板</n-button>
+      <div v-if="hasCards || hasWriting" class="page-seg" role="group" aria-label="知识板块">
+      <n-button v-if="hasCards" size="small" :aria-pressed="pageTab === 'cards'" :type="pageTab === 'cards' ? 'primary' : 'default'" @click="pageTab = 'cards'">知识卡片</n-button>
+      <n-button v-if="hasKp" size="small" :aria-pressed="pageTab === 'kp'" :type="pageTab === 'kp' ? 'primary' : 'default'" @click="pageTab = 'kp'">考点掌握</n-button>
+      <n-button v-if="hasWriting" size="small" :aria-pressed="pageTab === 'writing'" :type="pageTab === 'writing' ? 'primary' : 'default'" @click="pageTab = 'writing'">写作模板</n-button>
     </div>
 
     <WritingView v-if="pageTab === 'writing'" embedded />
@@ -266,8 +289,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </template>
 
 <style scoped>
-.page-seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
-.page-seg .n-button { min-height:44px; }
+/* 页签条：flex 均分（按钮数随域而变），公共样式见 style.css */
+.page-seg .n-button { font-size: 13px; }
 .kb-head { display:flex; align-items:baseline; gap:12px; margin:6px 0 14px; }
 .kb-head h1 { font-size:20px; font-weight:700; margin:0; }
 .kb-head .sub { color:var(--t3); font-size:13px; }

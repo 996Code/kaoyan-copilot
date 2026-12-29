@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  NButton, NCard, NForm, NFormItem, NInput, NModal, NSpin, NTabs, NTabPane, NTag, useDialog, useMessage,
+  NButton, NCard, NDatePicker, NDivider, NForm, NFormItem, NInput, NModal, NSelect, NSpin, NTabs, NTabPane, NTag, useDialog, useMessage,
 } from 'naive-ui'
 import { api } from '../api'
 
@@ -20,6 +20,12 @@ const savingLlm = ref(false)
 const testing = ref(false)
 const testResult = ref(null)
 
+// 考试日期（按考试域）
+// exam_date 用 null 表示「未配置」，不要用 '' —— 日期组件把 '' 解析成非法时间会整页崩掉
+const examDates = ref([])
+const examDateForm = reactive({ track: '', exam_date: null })
+const savingExamDate = ref(false)
+
 const isAdminLocal = localStorage.getItem('kaoyan_is_admin') === '1'
 if (!isAdminLocal) {
   // 非管理员直接弹回首页（接口层还有 403 兜底）
@@ -29,21 +35,50 @@ if (!isAdminLocal) {
 async function load() {
   loading.value = true
   try {
-    const [u, s, cfg] = await Promise.all([
+    const [u, s, cfg, ed] = await Promise.all([
       api('/api/admin/users'),
       api('/api/admin/stats'),
       api('/api/admin/settings'),
+      api('/api/admin/exam-dates'),
     ])
     users.value = u
     stats.value = s
     llm.llm_base_url = cfg.llm_base_url
     llm.llm_model = cfg.llm_model
     llmState.value = cfg
+    examDates.value = ed.items || []
+    if (!examDateForm.track && examDates.value.length) {
+      examDateForm.track = examDates.value[0].key
+      examDateForm.exam_date = examDates.value[0].configured || null
+    }
   } catch (e) {
     if (e.status === 401) return
     message.error(e.message)
   } finally {
     loading.value = false
+  }
+}
+
+function pickExamDate(item) {
+  examDateForm.track = item.key
+  examDateForm.exam_date = item.configured || null
+}
+
+async function saveExamDate() {
+  if (!examDateForm.track) return
+  savingExamDate.value = true
+  try {
+    const res = await api('/api/admin/exam-dates', {
+      method: 'PUT',
+      body: { track: examDateForm.track, exam_date: examDateForm.exam_date || '' },
+    })
+    examDates.value = res.items || []
+    message.success(examDateForm.exam_date ? '已保存考试日期' : '已清除该域的后台配置')
+  } catch (e) {
+    if (e.status === 401) return
+    message.error(e.message)
+  } finally {
+    savingExamDate.value = false
   }
 }
 
@@ -265,6 +300,56 @@ onMounted(load)
         </n-card>
       </n-tab-pane>
 
+      <!-- 考试日期 -->
+      <n-tab-pane name="examdate" tab="考试日期">
+        <n-card :bordered="false" style="border-radius:12px; max-width:720px">
+          <div class="form-row">
+            <label>考试体系</label>
+            <n-select
+              v-model:value="examDateForm.track"
+              :options="examDates.map(d => ({ label: `${d.name}（${d.short}）`, value: d.key }))"
+              placeholder="选择考试体系"
+              @update:value="() => { const d = examDates.find(x => x.key === examDateForm.track); examDateForm.exam_date = d ? (d.configured || null) : null }"
+            />
+          </div>
+          <div class="form-row">
+            <label>考试日期
+              <span class="muted" style="font-size:12px">留空 = 用系统内置默认日期</span>
+            </label>
+            <n-date-picker
+              v-model:formatted-value="examDateForm.exam_date"
+              type="date"
+              value-format="yyyy-MM-dd"
+              style="max-width:260px"
+              clearable
+            />
+          </div>
+          <div style="display:flex; gap:10px; margin-top:16px">
+            <n-button type="primary" :loading="savingExamDate" @click="saveExamDate">保存日期</n-button>
+          </div>
+          <p class="muted" style="font-size:12.5px; margin-top:10px">
+            保存后立即生效（无需重启）。该日期用于首页倒计时、冲刺日历与过线概率预测；清空后回落到系统内置值。
+          </p>
+
+          <n-divider style="margin:22px 0 14px" />
+
+          <div class="tbl head" style="grid-template-columns:1fr 1fr 1fr">
+            <span>考试体系</span><span>当前生效</span><span>后台配置</span>
+          </div>
+          <div
+            v-for="d in examDates"
+            :key="d.key"
+            class="tbl row"
+            style="grid-template-columns:1fr 1fr 1fr;cursor:pointer"
+            @click="pickExamDate(d)"
+          >
+            <span>{{ d.name }}</span>
+            <span>{{ d.current || '—' }}</span>
+            <span>{{ d.configured || '（未配置）' }}</span>
+          </div>
+        </n-card>
+      </n-tab-pane>
+
       <!-- 系统统计 -->
       <n-tab-pane name="stats" tab="系统统计">
         <div class="stat-grid">
@@ -276,8 +361,7 @@ onMounted(load)
       </n-tab-pane>
     </n-tabs>
 
-    <n-modal :show="resetModalOpen" preset="card" title="重置密码" class="reset-modal"
-      style="width: min(440px, calc(100vw - 32px)); border-radius: 8px"
+    <n-modal :show="resetModalOpen" preset="card" title="重置密码" class="modal-w-sm"
       :mask-closable="!resetSaving" :close-on-esc="!resetSaving" :closable="!resetSaving"
       @update:show="value => { if (!value) closeResetModal() }">
       <p class="reset-warning">确认重置用户「{{ resetUser?.username }}」的密码？保存后，该用户当前登录将失效。</p>
@@ -291,11 +375,13 @@ onMounted(load)
             autocomplete="new-password" :disabled="resetSaving" :maxlength="64" placeholder="再次输入新密码" />
         </n-form-item>
         <p v-if="resetError" role="alert" class="reset-error">{{ resetError }}</p>
-        <div class="reset-actions">
-          <n-button :disabled="resetSaving" @click="closeResetModal">取消</n-button>
-          <n-button type="primary" attr-type="submit" :loading="resetSaving" :disabled="resetSaving">确认重置</n-button>
-        </div>
       </n-form>
+      <template #footer>
+        <div class="modal-actions">
+          <n-button :disabled="resetSaving" @click="closeResetModal">取消</n-button>
+          <n-button type="primary" :loading="resetSaving" :disabled="resetSaving" @click="submitResetPassword">确认重置</n-button>
+        </div>
+      </template>
     </n-modal>
   </div>
 </template>
@@ -328,8 +414,6 @@ summary::before { content: '+'; }
 details[open] > summary::before { content: '−'; }
 .reset-warning { margin: 0 0 16px; font-size: 14px; overflow-wrap: anywhere; }
 .reset-error { color: var(--bad); font-size: 14px; }
-.reset-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.reset-actions :deep(.n-button) { min-height: 44px; }
 @media (min-width: 769px) and (max-width: 1100px) {
   .user-table { overflow-x: auto; }
   .tbl { min-width: 860px; }

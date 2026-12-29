@@ -10,8 +10,13 @@ test('image preview ignores navigation icons and opens only question graphics', 
   const script = descriptor.scriptSetup.content.replace(/^import[^\n]+$/gm, '')
   const holder = { innerHTML: '', children: [], appendChild(node) { this.children.push(node) } }
   class Element {
-    constructor(matches = {}) { this.matches = matches }
+    constructor(matches = {}, tagName = 'span') {
+      this.matches = matches
+      this.tagName = tagName
+      this.style = {}
+    }
     closest(selector) { return this.matches[selector] || null }
+    getAttribute() { return null }
   }
   const context = vm.createContext({
     Element,
@@ -32,8 +37,16 @@ test('image preview ignores navigation icons and opens only question graphics', 
   assert.equal(vm.runInContext('visible.value', context), false)
   click({ 'button, a, .opt-row, nav': {} })
   assert.equal(vm.runInContext('visible.value', context), false)
-  const clone = { removeAttribute() {}, setAttribute() {} }
-  click({ '.rich svg': { cloneNode: () => clone } })
+  // 真实 SVG 节点：带 tagName，克隆体可换尺寸
+  const clone = {
+    tagName: 'svg', style: {},
+    removeAttribute() {}, setAttribute() {},
+    getAttribute() { return null },
+    getBBox() { return { width: 0, height: 0 } },
+  }
+  const svgEl = new Element({}, 'svg')
+  svgEl.cloneNode = () => clone
+  click({ '.rich svg': svgEl })
   assert.equal(vm.runInContext('visible.value', context), true)
   assert.equal(holder.children[0], clone)
 })

@@ -6,11 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test src/*.test.mjs src/views/*.test.mjs src/components/*.test.mjs"
   },
   "dependencies": {
     "katex": "^0.16.11",
     "markdown-it": "^14.1.0",
+    "markdown-it-table": "^5.0.0",
+    "mermaid": "^11.4.1",
     "naive-ui": "^2.43.1",
     "pinia": "^3.0.0",
     "vue": "^3.5.0",

@@ -15,6 +15,77 @@ body {
 .muted { color: var(--t3); }
 .section-title { font-size: 13px; color: var(--t2); margin: 14px 0 6px; font-weight: 600; }
 
+/* ── 浮层统一视觉（弹窗 / 确认框 / toast） ───────────────────────────────
+   naive-ui 自带的是「通用控件风」（小圆角、灰底、自带投影），与本站扁平卡片
+   语言（白底 + 1px 描边 + 弱投影）不合：页面像钉钉工作台，弹窗像另一个产品。
+   这里统一弹窗的表面、描边、圆角与内部节奏；颜色 / 圆角 / 阴影的具体取值
+   由 theme.js 从 tokens.css 注入 n-config-provider（主题变量侧）。
+   注意：naive-ui 自带规则的选择器形如 `.n-card > .n-card-content`，这里的
+   选择器要带更高一级（`.n-card.n-modal > ...`）才能稳定盖住。 */
+.n-modal-container .n-modal-mask { background-color: rgba(0, 0, 0, 0.38); }
+
+/* preset="card" 弹窗 */
+.n-card.n-modal { overflow: hidden; }
+.n-card.n-modal > .n-card-header {
+  padding: 15px 20px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.n-card.n-modal > .n-card-header__main {
+  font-size: 15.5px; font-weight: 600; color: var(--t1);
+}
+.n-card.n-modal > .n-card-header__close { margin: 0 0 0 12px; }
+.n-card.n-modal > .n-card-content { padding: 16px 20px 18px; }
+.n-card.n-modal > .n-card__footer {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line-soft);
+}
+/* 内容过长时内部滚动（考点讲解这类富文本弹窗） */
+.n-card.n-modal.modal-scroll > .n-card-content {
+  max-height: min(66dvh, 640px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 弹窗宽度档位（全局类，避免各页面各写一套内联宽度） */
+.n-card.n-modal.modal-w-sm { width: min(440px, calc(100vw - 32px)); }
+.n-card.n-modal.modal-w-md { width: min(560px, calc(100vw - 32px)); }
+.n-card.n-modal.modal-w-lg { width: min(720px, calc(100vw - 32px)); }
+
+/* 弹窗内的操作行：右对齐、按钮等宽 */
+.modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.modal-actions .n-button { min-width: 88px; }
+
+/* preset="dialog" 确认框（交卷确认 / 删除用户 / 报错） */
+.n-dialog.n-modal {
+  width: min(420px, calc(100vw - 32px));
+  padding: 18px 22px 16px;
+  border: 1px solid var(--line);
+}
+.n-dialog.n-modal .n-dialog__title { font-size: 15.5px; font-weight: 600; color: var(--t1); }
+.n-dialog.n-modal .n-dialog__content { font-size: 13.5px; line-height: 1.75; color: var(--t2); }
+.n-dialog.n-modal .n-dialog__action { gap: 8px; }
+.n-dialog.n-modal .n-dialog__action .n-button { min-width: 84px; }
+.n-dialog.n-modal .n-dialog__icon { flex-shrink: 0; }
+
+/* 轻提示 */
+.n-message { border-radius: 10px; }
+
+@media (max-width: 768px) {
+  /* 弹窗在手机上贴边、上下留出安全距离，内容区可内部滚动 */
+  .n-card.n-modal > .n-card-header { padding: 13px 16px 12px; }
+  .n-card.n-modal > .n-card-content { padding: 14px 16px 16px; }
+  .n-card.n-modal > .n-card__footer { padding: 10px 16px 14px; }
+  .n-dialog.n-modal { padding: 16px 18px 14px; }
+  /* 弹窗内的按钮按触摸目标加高 */
+  .n-card.n-modal .n-button, .n-dialog.n-modal .n-button { min-height: 40px; }
+}
+
+/* 页签条（真题模考 / 练习 / 知识 等页面顶部的分段按钮）
+   用 flex 均分而不是固定列数：按钮数随域而变（软考没有「AI 模拟卷」），
+   固定 3 列会留一条空槽，看上去像少了一个按钮。 */
+.page-seg { display: flex; gap: 4px; padding: 4px; border-radius: 8px; background: var(--line-soft); margin: 14px 0 12px; }
+.page-seg > .n-button { flex: 1 1 0; min-width: 0; min-height: 44px; }
+
 /* 卡片 */
 .panel {
   background: var(--card);
@@ -51,9 +122,46 @@ body {
 }
 .rich table { border-collapse: collapse; margin: 0.5em 0; font-size: 13.5px; }
 .rich th, .rich td { border: 1px solid var(--line); padding: 4px 10px; }
+.rich th { background: var(--line-soft); font-weight: 600; }
+.rich tbody tr:nth-child(even) td { background: rgba(128, 128, 128, .04); }
+/* 宽表格横向滚动容器：材料列窄，统计表不能撑破双栏 */
+.rich .table-wrap { overflow-x: auto; max-width: 100%; margin: 0.5em 0; }
+.rich .table-wrap > table { margin: 0; }
 .rich svg { max-width: 100%; height: auto; }
 .rich img { max-width: 100%; }
+/* 纯图选项（公考图形推理/公式条选项本身就是一张图）：行内排布、不加块级间距，
+   宽图仍受 max-width:100% 约束不撑破布局；点图可放大到原始像素（Lightbox 接管） */
+.opt-row .rich img { display: inline-block; margin: 0; }
 .rich code { background: var(--line-soft); padding: 1px 5px; border-radius: 4px; }
+/* 一题多空的「（不作答）」兄弟空：弱化成灰色虚线，一眼看出「这里不用填」，
+   又不打断句子（直接删掉的话句子读不通）。 */
+.rich .noask-blank {
+  color: var(--t3); border-bottom: 1px dashed var(--line); padding: 0 1px;
+  font-size: 0.92em; opacity: .85;
+}
+/* 一题多空里唯一那个「要填的空」：加蓝底 + 下划线，和灰色兄弟空拉开差别 */
+.rich .answerable-blank {
+  background: var(--blue-bg); border-bottom: 2px solid var(--blue); border-radius: 3px;
+  padding: 0 3px; color: var(--blue-deep); font-weight: 600;
+}
+
+/* 结构图（题面里的 ```mermaid 围栏块）：渲染成 SVG 前显示源码（等宽、可滚），
+   渲染后只留 SVG。宁可给源码，也不能给空白 —— 空白 = 学生以为题目缺图。 */
+.rich .mermaid-block {
+  margin: 0.6em 0; padding: 8px 10px; border: 1px dashed var(--line);
+  border-radius: 8px; background: var(--line-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.6; color: var(--t2);
+  max-width: 100%; overflow-x: auto; white-space: pre;
+}
+.rich .mermaid-block.mermaid-ok {
+  padding: 10px; border-style: solid; border-color: var(--line);
+  background: var(--card); white-space: normal;
+}
+.rich .mermaid-block.mermaid-ok svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.rich .mermaid-block.mermaid-fallback { border-style: dashed; }
+.rich .mermaid-src { margin: 0; white-space: pre; }
+.rich .mermaid-src code { background: transparent; padding: 0; }
 
 /* 选项行 */
 .opt-row {
@@ -87,8 +195,22 @@ body {
 
 /* 可点击放大的图形 */
 .rich svg { cursor: zoom-in; }
+.rich img { cursor: zoom-in; }
 .opt-row .rich svg { cursor: inherit; }
 img.chart-img { cursor: zoom-in; }
+/* 材料/题干里的图默认缩到容器宽（移动端 390px 下 646px 原图会被压到 ~51%），
+   点一下即以原始像素查看细节（Lightbox 组件全站接管） */
+.rich img { display: block; margin: 8px auto; border-radius: 6px; }
+/* 夹在句中的图（高项案例答案里的行内数学符号，如「因为CV>0，V<img>0，所以…」）
+   —— 必须**行内**渲染：块级会把句子断成两截，读起来语义直接断掉。
+   竖直对齐用 baseline（默认），配一点下边距让基线看着不悬空。 */
+.rich img.inline-img {
+  display: inline-block;
+  margin: 0 1px;
+  vertical-align: baseline;
+  border-radius: 2px;
+  max-height: 1.5em;
+}
 
 /* 完形空位 */
 .blank-chip {

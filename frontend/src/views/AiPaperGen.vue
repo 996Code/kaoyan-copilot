@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NEmpty, NProgress, NSpin, NTag, useDialog, useMessage } from 'naive-ui'
 import { api } from '../api'
-import { getTrack, subjectShort, subjectsForTrack } from '../track.js'
+import { getTrack, subjectShort, subjectsForTrack, trackCfg } from '../track.js'
+import { watchTrack } from '../composables/useTrack'
 
 const message = useMessage()
 const dialog = useDialog()
@@ -27,8 +28,10 @@ const moduleList = computed(() => {
 const weakKps = ref([])
 async function loadWeakKps() {
   try {
-    const stats = await api(`/api/kp/stats?subject=${subject.value}`)
-    weakKps.value = stats
+    // kp/stats 现在分页返回 { items, ... }；这里只要「练过的」考点（mode=active）
+    const data = await api(`/api/kp/stats?subject=${subject.value}&mode=active&limit=50`)
+    const items = data.items || data
+    weakKps.value = items
       .filter((k) => k.attempted > 0 && (k.accuracy == null || k.accuracy < 0.7))
       .slice(0, 6)
   } catch { /* 静默：预览性数据 */ }
@@ -49,8 +52,8 @@ async function load() {
   loading.value = true
   try {
     const [subs, js] = await Promise.all([api('/api/subjects'), api('/api/ai-paper/jobs')])
-    // AI 出卷引擎按考研真题结构命制，高项域暂不可用（隐藏科目而非报错）
-    subjects.value = getTrack() === 'gaoxiang' ? [] : subjectsForTrack(subs)
+    // AI 出卷引擎按考研真题结构命制，只有开启 ai_paper_gen 的域可用（其他域隐藏科目而非报错）
+    subjects.value = trackCfg(getTrack()).features?.ai_paper_gen ? subjectsForTrack(subs) : []
     jobs.value = js
     const running = js.find((j) => j.status === 'queued' || j.status === 'generating')
     if (running) startPolling(running.id)
@@ -132,6 +135,8 @@ onMounted(() => {
   loadWeakKps()
 })
 onBeforeUnmount(stopPolling)
+// 切换考试体系 → 可用科目重算（AI 出卷目前只支持考研域）
+watchTrack(() => load())
 </script>
 
 <template>

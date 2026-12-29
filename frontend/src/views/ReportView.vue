@@ -8,6 +8,9 @@ import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
 import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
+import { isObjective, isSubjective } from '../qtype'
+import { paperShortTitle } from '../track.js'
+import { scoreView, roundScore, sumScores } from '../score'
 
 const props = defineProps({ examId: { type: String, required: true } })
 const router = useRouter()
@@ -78,6 +81,7 @@ async function doGrade(q) {
 /* ---------- 主观题自动批改：轮询 + 完成后刷新 ---------- */
 const grading = computed(() => exam.value?.grading_status || 'none')
 const gradingDone = computed(() => ['done', 'partial'].includes(grading.value))
+const gradingBusy = computed(() => ['pending', 'grading'].includes(grading.value))
 let gradeTimer = null
 
 function startGradePoll() {
@@ -87,6 +91,7 @@ function startGradePoll() {
       const d = await api(`/api/exams/${Number(props.examId)}/grading`)
       if (d.grading_status === 'pending' || d.grading_status === 'grading') {
         exam.value.grading_status = d.grading_status // 轻量更新状态
+        gradeProgress.value = { graded: d.graded_count ?? 0, total: d.subjective_count ?? 0 }
         return
       }
       stopGradePoll()
@@ -96,6 +101,27 @@ function startGradePoll() {
 }
 function stopGradePoll() {
   if (gradeTimer) { clearInterval(gradeTimer); gradeTimer = null }
+}
+
+/* 批改进度：「已批 N / M 题」——整卷主观题常有十几道，只转圈用户不知道还剩几题 */
+const gradeProgress = ref({ graded: 0, total: 0 })
+
+/* 一键批改本卷全部主观题：逐题点太慢（会计一卷 20+ 题），
+   这里后台整卷重跑，已批的走缓存秒回。 */
+const regrading = ref(false)
+async function regradeAll() {
+  if (regrading.value || gradingBusy.value) return
+  regrading.value = true
+  try {
+    await api(`/api/exams/${Number(props.examId)}/regrade`, { method: 'POST' })
+    exam.value.grading_status = 'pending'
+    gradeProgress.value = { graded: 0, total: 0 }
+    startGradePoll()
+  } catch (e) {
+    dialog.error({ title: '批改启动失败', content: String(e.message || e) })
+  } finally {
+    regrading.value = false
+  }
 }
 
 async function reload() {
@@ -112,13 +138,15 @@ async function reload() {
 function maybeAutoGrade() {
   if (!gradingDone.value || !currentItem.value) return
   const q = currentItem.value.q
-  if (q.qtype !== 'single_choice' && !gradeResults[q.id]) doGrade(q)
+  if (isSubjective(q.qtype) && !gradeResults[q.id]) doGrade(q)
 }
 
-const totalScore = computed(() => {
-  if (!exam.value || !gradingDone.value || exam.value.subjective_score == null) return null
-  return Math.round(((exam.value.objective_score || 0) + (exam.value.subjective_score || 0)) * 10) / 10
-})
+/** 成绩口径（与首页/模考记录共用 src/score.js）：
+ *  纯主观卷（高项案例 75）不该显示「客观题得分 0 / 0」→ 直接显示主观分与卷面满分。 */
+const score = computed(() => scoreView(exam.value || {}))
+
+/** 本卷是否有主观题（决定要不要显示「整卷批改」条） */
+const hasSubjective = computed(() => (exam.value?.subjective_total ?? 0) > 0)
 
 async function boot() {
   try {
@@ -133,10 +161,23 @@ async function boot() {
     answers.value = data.answers || {}
     idx.value = 0
     showNav.value = false
+    filter.value = defaultFilter()
     if (['pending', 'grading'].includes(data.exam.grading_status)) startGradePoll()
     else maybeAutoGrade()
   } catch (e) {
     if (e.status === 401) return
+    // 404 = 这条模考记录已被删除（试卷内容更新时整卷清记录，成绩无法复现）。
+    // 这时给个能走的出口，而不是只弹一个「加载失败」——否则用户卡在白页。
+    if (e.status === 404) {
+      dialog.warning({
+        title: '成绩记录已失效',
+        content: '这份试卷的内容已更新过，旧的作答记录被清理了（成绩无法复现）。可重新考一次。',
+        positiveText: '去试卷列表',
+        negativeText: '留在本页',
+        onPositiveClick: () => router.replace('/papers'),
+      })
+      return
+    }
     dialog.error({ title: '加载失败', content: String(e.message || e) })
   } finally {
     loading.value = false
@@ -183,16 +224,30 @@ const sections = computed(() => paper.value?.sections || [])
 const sectionStats = computed(() =>
   sections.value.map((sec, si) => {
     const secItems = items.value.filter((it) => it.sectionIndex === si)
-    let earned = 0, total = 0, wrong = 0, subjective = 0
+    const objEarned = [], objTotals = [], subEarned = [], subTotals = []
+    let wrong = 0, subjective = 0
     secItems.forEach(({ q }) => {
       const r = results.value[String(q.id)]
-      if (q.qtype === 'single_choice') {
-        total += q.score || 0
-        if (r?.is_correct) earned += r.score_earned || 0
+      if (isObjective(q.qtype)) {
+        objTotals.push(q.score || 0)
+        if (r?.is_correct) objEarned.push(r.score_earned || 0)
         else if (r && r.is_correct === false) wrong += 1
-      } else subjective += 1
+      } else {
+        subjective += 1
+        subTotals.push(q.score || 0)
+        if (r?.score_earned != null) subEarned.push(r.score_earned)
+      }
     })
-    return { id: sec.id ?? si, name: sec.name, earned: Math.round(earned * 10) / 10, total, wrong, subjective }
+    return {
+      id: sec.id ?? si,
+      name: sec.name,
+      earned: sumScores(objEarned),
+      total: sumScores(objTotals),
+      wrong,
+      subjective,
+      subEarned: sumScores(subEarned),
+      subTotal: sumScores(subTotals),
+    }
   })
 )
 
@@ -211,8 +266,8 @@ const filtered = computed(() => {
   return items.value.filter(({ q }) => {
     const r = results.value[String(q.id)]
     if (filter.value === 'wrong') return r && r.is_correct === false
-    if (filter.value === 'unanswered') return q.qtype === 'single_choice' && (!r || r.your_answer == null || r.your_answer === '')
-    if (filter.value === 'subjective') return q.qtype !== 'single_choice'
+    if (filter.value === 'unanswered') return isObjective(q.qtype) && (!r || r.your_answer == null || r.your_answer === '')
+    if (filter.value === 'subjective') return isSubjective(q.qtype)
     return true
   })
 })
@@ -221,10 +276,17 @@ const counts = computed(() => {
   const wrong = items.value.filter(({ q }) => results.value[String(q.id)]?.is_correct === false).length
   const unanswered = items.value.filter(({ q }) => {
     const r = results.value[String(q.id)]
-    return q.qtype === 'single_choice' && (!r || r.your_answer == null || r.your_answer === '')
+    return isObjective(q.qtype) && (!r || r.your_answer == null || r.your_answer === '')
   }).length
   return { wrong, unanswered }
 })
+
+/** 默认筛选：纯主观卷（高项案例/论文）默认看「主观题参考」，
+ *  否则默认「错题」会落在一张全是主观题的卷上 → 页面空着，用户以为没成绩。 */
+function defaultFilter() {
+  const hasObjective = items.value.some(({ q }) => isObjective(q.qtype))
+  return hasObjective ? 'wrong' : 'subjective'
+}
 
 // 切到主观题时自动拉批改结果（须在 filtered/currentItem 等全部声明之后注册，避免 TDZ）
 watch(() => currentItem.value?.q?.id, maybeAutoGrade)
@@ -238,7 +300,7 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
         <div class="report-title-row">
           <h2>
             <span class="rp-full">{{ paper.name }}</span>
-            <span class="rp-short">{{ paper.source === 'ai' ? 'AI 模拟卷成绩' : `${paper.year} ${paper.subject_code === 'gz199' ? '管综' : paper.subject_code === 'en2' ? '英二' : '模考'}成绩` }}</span>
+            <span class="rp-short">{{ paperShortTitle(paper) }}成绩</span>
           </h2>
           <div class="report-meta">
             <span class="rp-time muted">用时 {{ duration }}</span>
@@ -251,24 +313,47 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
         </div>
       </div>
 
+      <!-- 主观题整卷批改：会计一卷 20+ 道主观题，逐题点「AI 批改本题」太慢 -->
+      <div v-if="hasSubjective && (grading === 'none' || grading === 'failed' || gradingDone)" class="regrade-bar">
+        <span class="muted rb-text">
+          {{ grading === 'failed'
+            ? 'AI 批改未完成，可重新批改本卷主观题。'
+            : gradingDone
+              ? '已批改的主观题可直接查看结果；想重来一次可整卷重新批改。'
+              : '本卷主观题尚未批改，可一键让 AI 按采分点评分。' }}
+        </span>
+        <n-button size="small" type="primary" ghost :loading="regrading" :disabled="gradingBusy" @click="regradeAll">
+          AI 批改全部主观题
+        </n-button>
+      </div>
+      <div v-else-if="hasSubjective && gradingBusy" class="regrade-bar">
+        <n-spin size="small" />
+        <span class="muted rb-text">
+          批改中{{ gradeProgress.total ? `（已批 ${gradeProgress.graded} / ${gradeProgress.total} 题）` : '…' }}
+        </span>
+      </div>
+
       <div class="score-cards">
         <n-card class="score-card main" :bordered="false">
-          <div class="sc-label">{{ totalScore != null ? '总分（客观 + AI 主观）' : '客观题得分' }}</div>
+          <div class="sc-label">{{ score.label }}</div>
           <div class="sc-value">
-            {{ totalScore != null ? totalScore : exam.objective_score ?? '—' }}
-            <small> / {{ totalScore != null ? paper.total_score : exam.objective_total }}</small>
+            {{ score.value == null ? '—' : score.value }}
+            <small> / {{ score.total ?? '—' }}</small>
           </div>
         </n-card>
         <n-card class="score-card" :bordered="false">
           <div class="sc-label">主观题 AI 评分</div>
-          <div v-if="['pending', 'grading'].includes(grading)" class="sc-value sc-grading">
+          <div v-if="gradingBusy" class="sc-value sc-grading">
             <n-spin size="small" /><small>批改中…</small>
           </div>
           <div v-else-if="gradingDone && exam.subjective_score != null" class="sc-value">
-            {{ exam.subjective_score }}<small> / {{ exam.subjective_total }}</small>
+            {{ roundScore(exam.subjective_score) }}<small> / {{ roundScore(exam.subjective_total) }}</small>
           </div>
           <div v-else-if="grading === 'failed'" class="sc-value sc-failed">批改失败</div>
-          <div v-else class="sc-value sc-subjective muted2">未批改</div>
+          <div v-else-if="exam.subjective_total > 0" class="sc-value sc-subjective muted2">
+            {{ roundScore(exam.subjective_score ?? 0) }}<small> / {{ roundScore(exam.subjective_total) }} · 未批改</small>
+          </div>
+          <div v-else class="sc-value sc-subjective muted2">本卷无主观题</div>
         </n-card>
         <n-card class="score-card" :bordered="false">
           <div class="sc-label">卷面满分</div>
@@ -287,9 +372,12 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
           </div>
           <div v-for="s in sectionStats" :key="s.id" class="sec-row">
             <span>{{ s.name }}</span>
-            <span class="bold">{{ s.earned }} / {{ s.total }}</span>
+            <!-- 纯主观分区没有客观题 → 「客观得分」列显示「—」而不是「0 / 0」 -->
+            <span class="bold">{{ s.total ? `${s.earned} / ${s.total}` : '—' }}</span>
             <span :style="s.wrong ? 'color:var(--bad)' : ''">{{ s.wrong }}</span>
-            <span class="muted">{{ s.subjective }}</span>
+            <span class="muted">
+              {{ s.subjective ? `${s.subEarned} / ${s.subTotal}` : '—' }}
+            </span>
           </div>
         </div>
       </n-card>
@@ -327,9 +415,9 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
         <div class="anscard">
           <button v-for="(it, i) in filtered" :key="it.q.id" type="button" class="cell"
             :class="{ answered: results[String(it.q.id)]?.is_correct === true, current: i === idx }"
-            :aria-label="`第 ${it.q.number ?? '未标号'} 题，${sections[it.sectionIndex]?.name}`"
+            :aria-label="`第 ${it.q.pos ?? it.q.number ?? '未标号'} 题，${sections[it.sectionIndex]?.name}`"
             :aria-current="i === idx ? 'step' : undefined"
-            @click="goto(i)">{{ it.q.number ?? '—' }}</button>
+            @click="goto(i)">{{ it.q.pos ?? it.q.number ?? '—' }}</button>
         </div>
         <div class="muted nav-legend">深色＝答对 · 橙框＝当前</div>
       </div>
@@ -339,15 +427,15 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
           <n-tag :type="results[String(currentItem.q.id)]?.is_correct === true ? 'success'
             : results[String(currentItem.q.id)]?.is_correct === false ? 'error' : 'info'" size="small">
             {{ results[String(currentItem.q.id)]?.is_correct === true ? '答对'
-              : results[String(currentItem.q.id)]?.is_correct === false ? '答错' : currentItem.q.qtype === 'single_choice' ? '未作答' : '主观题' }}
+              : results[String(currentItem.q.id)]?.is_correct === false ? '答错' : isObjective(currentItem.q.qtype) ? '未作答' : '主观题' }}
           </n-tag>
           <n-tag v-if="currentItem.q.kps?.length" size="small" :bordered="false" class="kp-tag">
             {{ currentItem.q.kps.join(' · ') }}
           </n-tag>
           <n-tag v-if="currentItem.q.disputed" type="warning" size="small">该题答案存在版本争议</n-tag>
           <span class="muted" style="font-size:12px">
-            第 {{ currentItem.q.number }} 题 · {{ sections[currentItem.sectionIndex]?.name }} · 得分
-            {{ results[String(currentItem.q.id)]?.score_earned ?? '—' }}/{{ currentItem.q.score ?? '—' }}
+            第 {{ currentItem.q.pos ?? currentItem.q.number }} 题 · {{ sections[currentItem.sectionIndex]?.name }} · 得分
+            {{ results[String(currentItem.q.id)]?.score_earned != null ? roundScore(results[String(currentItem.q.id)].score_earned) : '—' }}/{{ currentItem.q.score ?? '—' }}
           </span>
         </div>
 
@@ -372,14 +460,18 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
         </template>
 
         <div class="verdict">
-          <div v-if="currentItem.q.qtype === 'single_choice'">
+          <div v-if="isObjective(currentItem.q.qtype)">
             你的答案：<b :class="results[String(currentItem.q.id)]?.is_correct ? 'ok' : 'bad'">
               {{ results[String(currentItem.q.id)]?.your_answer || '未作答' }}</b>
             <span style="margin-left:14px">正确答案：<b class="ok">{{ currentItem.q.answer }}</b></span>
           </div>
           <div v-else>
             <div class="section-title">参考答案</div>
-            <div class="rich" v-html="renderRich(currentItem.q.answer)"></div>
+            <!-- 源数据缺参考答案（申论 31 题 / 上游未提供）→ 说清楚，别留一块空白让人以为页面坏了 -->
+            <div v-if="!currentItem.q.answer" class="muted no-answer">
+              这道题暂缺参考答案（源数据未收录），可对照下方 AI 批改的采分点评分建议自查。
+            </div>
+            <div v-else class="rich" v-html="renderRich(currentItem.q.answer)"></div>
           </div>
         </div>
 
@@ -397,7 +489,7 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
           :endpoint="`/api/ai/explain/${currentItem.q.id}?student_answer=${encodeURIComponent(results[String(currentItem.q.id)]?.your_answer || '')}`" />
 
         <!-- 主观题：AI 批改（交卷后自动跑，此处展示/兜底手动） -->
-        <div v-if="currentItem.q.qtype !== 'single_choice'" class="ai-grade">
+        <div v-if="isSubjective(currentItem.q.qtype)" class="ai-grade">
           <div v-if="['pending', 'grading'].includes(grading) && !gradeResults[currentItem.q.id]?.data" class="grade-pending">
             <n-spin size="small" /> AI 自动批改中，完成后此处显示评分…
           </div>
@@ -408,12 +500,12 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
           <template v-if="gradeResults[currentItem.q.id]?.data">
             <div class="grade-card">
               <div class="grade-score">
-                AI 评分：<b>{{ gradeResults[currentItem.q.id].data.score }}</b> / {{ gradeResults[currentItem.q.id].data.max_score }}
+                AI 评分：<b>{{ roundScore(gradeResults[currentItem.q.id].data.score) }}</b> / {{ roundScore(gradeResults[currentItem.q.id].data.max_score) }}
               </div>
               <div class="grade-dims">
                 <div v-for="(d, di) in gradeResults[currentItem.q.id].data.dimensions" :key="di" class="dim-row">
                   <span class="dim-name">{{ d.name }}</span>
-                  <span class="dim-score">{{ d.score }}/{{ d.max }}</span>
+                  <span class="dim-score">{{ roundScore(d.score) }}/{{ roundScore(d.max) }}</span>
                   <span class="muted dim-comment">{{ d.comment }}</span>
                 </div>
               </div>
@@ -437,11 +529,15 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
 <style scoped>
 .page { font-size: 14px; }
 .report-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 18px 0 14px; }
-.report-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; flex: 1; }
+/* 标题与「用时」紧邻成组，不再被 space-between 推到最右（中间会裂开一大块空白）；
+   操作按钮整体靠右，与标题组之间留白。 */
+.report-title-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; min-width: 0; flex: 1; }
 .report-title-row h2 { min-width: 0; margin: 0; font-size: 20px; overflow-wrap: anywhere; }
-.report-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; flex-shrink: 0; }
+.report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 .rp-time { font-size: 13px; font-weight: 400; white-space: nowrap; }
 .report-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+.regrade-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: -4px 0 14px; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 8px; }
+.regrade-bar .rb-text { font-size: 13px; flex: 1 1 240px; min-width: 0; }
 .score-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
 .score-card { border-radius: 8px; text-align: center; min-width: 0; }
 .score-card.main { background: var(--blue-bg); }
@@ -462,6 +558,7 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
 .kp-tag { font-size: 12px; background: var(--blue-bg); color: var(--blue-deep); }
 .rc-head > span { min-width: 0; overflow-wrap: anywhere; }
 .verdict { margin-top: 10px; padding: 8px 12px; background: var(--line-soft); border-radius: 8px; }
+.no-answer { font-size: 13px; line-height: 1.7; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
 .analysis { margin-top: 10px; }
 .rp-short { display: none; }
@@ -492,7 +589,9 @@ watch(() => currentItem.value?.q?.id, maybeAutoGrade)
   .report-head { flex-direction: column; align-items: stretch; gap: 10px; padding: 8px 0; }
   .report-title-row { width: 100%; gap: 8px; }
   .report-title-row h2 { font-size: 18px; }
-  .report-actions { justify-content: flex-end; gap: 8px; }
+  /* 移动端两个操作按钮各占一半宽：贴右会留大片空白，等分则视觉稳定、点击区更大 */
+  .report-actions { width: 100%; justify-content: stretch; gap: 8px; }
+  .report-actions :deep(.n-button) { flex: 1 1 0; min-width: 0; }
   .score-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .score-card :deep(.n-card__content) { padding: 12px 8px; }
   .sc-value { font-size: 24px; }

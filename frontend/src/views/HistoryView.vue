@@ -2,7 +2,9 @@
 import { onMounted, ref } from 'vue'
 import { NButton, NCard, NEmpty, NSpin, NTag, useMessage } from 'naive-ui'
 import { api } from '../api'
-import { subjectLabel, subjectsForTrack } from '../track.js'
+import { subjectLabel, subjectsForTrack, getTrack } from '../track.js'
+import { watchTrack } from '../composables/useTrack'
+import { scoreRatio, scoreView } from '../score'
 
 // embedded=true 时作为子页嵌入（如真题模考页的「模考记录」页签），不渲染外层页面壳
 const props = defineProps({ embedded: { type: Boolean, default: false } })
@@ -12,11 +14,13 @@ const loading = ref(true)
 const records = ref([])
 const papers = ref({})
 
-onMounted(async () => {
+async function load() {
+  loading.value = true
   try {
     const subs = subjectsForTrack(await api('/api/subjects'))
     const [hist, ...paperLists] = await Promise.all([
-      api('/api/exams/history'),
+      // 后端按当前考试体系过滤（跨域记录不混进来）；前端再兜一层
+      api('/api/exams/history?track=' + getTrack()),
       ...subs.map((x) => api(`/api/papers?subject=${x.code}`)),
     ])
     papers.value = {}
@@ -34,24 +38,31 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(load)
+// 切换考试体系 → 模考记录按新体系重载
+watchTrack(() => load())
 
 const subjectName = (id, r) => {
   const code = r?.subject_code || papers.value[id]?.subject_code
   return code ? subjectLabel(code) : '科目待确认'
 }
-const paperYear = (id, r) => r?.paper_name && r.paper_source === 'ai'
-  ? 'AI' : (papers.value[id]?.year || '年份待确认')
+const paperYear = (id, r) => r?.paper_source === 'ai'
+  ? 'AI' : (r?.paper_year || papers.value[id]?.year || '年份待确认')
 const paperName = (id, r) => r?.paper_name || papers.value[id]?.name || '历史模考试卷'
 const submittedAt = (record) => record.submitted_at
   ? String(record.submitted_at).replace('T', ' ').slice(0, 16)
   : '交卷时间待确认'
-// 总分：主观题已批改时客观+主观，否则仅客观
-const hasTotal = (r) => r.subjective_score != null && r.grading_status !== 'failed'
-const totalScore = (r) => (r.objective_score ?? 0) + (r.subjective_score ?? 0)
-const scoreTotal = (r) => hasTotal(r)
-  ? ((r.objective_total ?? 0) + (r.subjective_total ?? 0))
-  : r.objective_total
+/** 成绩口径（与首页共用 src/score.js）：纯主观卷不再显示「客观题得分 0 / 0」 */
+const view = (r) => scoreView(r)
+const ratio = (r) => scoreRatio(scoreView(r))
+const gradeState = (r) => {
+  const v = scoreView(r)
+  if (v.pending) return { type: 'warning', text: '批改中' }
+  if (v.graded) return { type: 'success', text: 'AI 已批' }
+  return null
+}
 </script>
 
 <template>
@@ -77,16 +88,18 @@ const scoreTotal = (r) => hasTotal(r)
           <span class="hi-name">{{ paperName(r.paper_id, r) }}</span>
         </div>
         <div class="hi-score">
-          <span class="score-label muted">{{ hasTotal(r) ? '总分（含 AI 主观）' : '客观题得分' }}</span>
+          <span class="score-label muted">{{ view(r).label }}</span>
           <div>
-            <b :class="r.objective_score == null ? '' : totalScore(r) >= (scoreTotal(r) || 1) * 0.5 ? 'ok' : 'bad'">{{ hasTotal(r) ? Math.round(totalScore(r) * 10) / 10 : r.objective_score ?? '—' }}</b>
-            <span class="muted"> / {{ scoreTotal(r) ?? '—' }}</span>
+            <b :class="ratio(r) == null ? '' : ratio(r) >= 0.5 ? 'ok' : 'bad'">{{ view(r).value ?? '—' }}</b>
+            <span class="muted"> / {{ view(r).total ?? '—' }}</span>
           </div>
         </div>
         <span class="muted hi-date">交卷 {{ submittedAt(r) }}</span>
         <div class="hi-right">
           <n-tag v-if="r.overtime" type="error" size="small">超时</n-tag>
-          <n-tag v-if="hasTotal(r)" size="small" :bordered="false" style="font-size:11px">AI 已批</n-tag>
+          <n-tag v-if="gradeState(r)" :type="gradeState(r).type" size="small" :bordered="false" style="font-size:11px">
+            {{ gradeState(r).text }}
+          </n-tag>
           <span class="go">查看报告 ›</span>
         </div>
       </div>

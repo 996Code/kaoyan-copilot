@@ -6,12 +6,14 @@ import {
 } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
-import { getTrack, subjectsForTrack } from '../track.js'
+import { getTrack, has, subjectsForTrack } from '../track.js'
+import { watchTrack } from '../composables/useTrack'
 import { renderRich } from '../markdown'
 import QuestionItem from '../components/QuestionItem.vue'
 import GroupMaterial from '../components/GroupMaterial.vue'
 import AiPanel from '../components/AiPanel.vue'
 import { isMatFlowGroup, isChoiceReadingGroup } from '../matflow'
+import { isObjective } from '../qtype'
 import PapersView from './PapersView.vue'
 import HistoryView from './HistoryView.vue'
 import AiPaperGen from './AiPaperGen.vue'
@@ -19,18 +21,24 @@ import AiPaperGen from './AiPaperGen.vue'
 const message = useMessage()
 const route = useRoute()
 
-/* 「练习」归纳做题四入口：专项抽题 / 真题整卷 / AI 出卷 / 模考记录 */
-const TABS = [
+/* 「练习」归纳做题四入口：专项抽题 / 真题整卷 / AI 出卷 / 模考记录
+   AI 出卷按考研真题结构命制，未开启 ai_paper_gen 的域（高项/会计/公考）不显示该入口 */
+const ALL_TABS = [
   { key: 'special', label: '专项练习' },
   { key: 'papers', label: '真题模考' },
   { key: 'ai', label: 'AI 模拟卷' },
   { key: 'record', label: '模考记录' },
 ]
-const TAB_KEYS = ['special', 'papers', 'ai', 'record']
+const TAB_KEYS = ALL_TABS.map((t) => t.key)
+const TABS = computed(() => ALL_TABS.filter((t) => t.key !== 'ai' || has('ai_paper_gen')))
 const pageTab = ref(TAB_KEYS.includes(route.query.tab) ? route.query.tab : 'special')
 // 深链 ?tab=papers|ai|record 切换时同步页签（如从首页/知识卡片跳转带参数）
 watch(() => route.query.tab, (t) => {
   if (TAB_KEYS.includes(t)) pageTab.value = t
+})
+// 未开启 AI 出卷的域：深链 ?tab=ai 回落到专项练习（否则会看到空白的 AI 面板）
+watch(() => TABS.value.map((t) => t.key).join(','), () => {
+  if (!TABS.value.some((t) => t.key === pageTab.value)) pageTab.value = 'special'
 })
 
 const subjects = ref([])
@@ -40,7 +48,7 @@ const year = ref(null)
 const count = ref(10)
 
 // 题型专项包（海绵刷题营思路：按题型集中突破）
-// 考研专项包；高项等新域从科目模块动态生成章节包
+// 考研域有专门设计的专项包；其他域（高项/会计/公考）从科目模块动态生成章节包
 const KAOKAO_PACKS = [
   { label: '条充专项', subject: 'gz199', module: 'math', min: 16, max: 25 },
   { label: '数学求解', subject: 'gz199', module: 'math', min: 1, max: 15 },
@@ -48,7 +56,8 @@ const KAOKAO_PACKS = [
   { label: '英二完形', subject: 'en2', module: 'cloze' },
   { label: '英二阅读', subject: 'en2', module: 'reading' },
 ]
-const isGaoxiang = computed(() => getTrack() === 'gaoxiang')
+/** 只有考研域用预置专项包（按题型集中突破），其余域用「模块」下拉选模块 */
+const hasCustomPacks = computed(() => getTrack() === 'kaoyan')
 const moduleName = (code) => {
   for (const sub of subjects.value) {
     const m = (sub.modules || []).find((x) => x.code === code)
@@ -56,10 +65,12 @@ const moduleName = (code) => {
   }
   return code
 }
+/** 专项包：考研=题型包；其他域只保留「收藏题」（模块选择交给下方「模块」下拉，
+ *  否则会计 5 科 × 5 卷型会摊成 25 个同名按钮，挤爆一行且看不出属于哪一科） */
 const PACKS = computed(() => {
-  const base = isGaoxiang.value
-    ? (subjects.value[0]?.modules || []).slice(0, 6).map((m) => ({ label: m.name, subject: subjects.value[0]?.code, module: m.code }))
-    : KAOKAO_PACKS
+  const base = hasCustomPacks.value
+    ? KAOKAO_PACKS
+    : []
   return [...base, { label: '收藏题', favorite: true }]
 })
 const activePack = ref(null)
@@ -169,12 +180,14 @@ const yearOptions = computed(() => {
 const item = computed(() => questions.value[current.value] || null)
 const group = computed(() => {
   if (!item.value || !item.value.group_material && !item.value.group_options && !item.value.group_image && !item.value.group_title) return null
-  if (item.value.qtype === 'single_choice' && !item.value.group_material && !item.value.group_options) return null
+  if (isObjective(item.value.qtype) && !item.value.group_material && !item.value.group_options) return null
   const material = item.value.group_material || ''
-  const gtype = item.value.group_options ? 'matching'
-    : /\{\{\d+\}\}/.test(material) ? 'cloze'
-    : item.value.qtype === 'essay' ? 'gz_essay'
-    : 'reading'
+  // 题组类型优先用后端给的 gtype（申论材料组等），否则按题型/内容推断
+  const gtype = item.value.group_gtype
+    || (item.value.group_options ? 'matching'
+      : /\{\{\d+\}\}/.test(material) ? 'cloze'
+        : item.value.qtype === 'essay' ? 'gz_essay'
+          : 'reading')
   return {
     gtype,
     title: item.value.group_title,
@@ -305,12 +318,25 @@ function onKey(e) {
   if (['textarea', 'input', 'button', 'select'].includes(tag) || e.target.isContentEditable || e.repeat) return
   if (!item.value || loading.value || submitting.value || finished.value) return
   const letters = ['a', 'b', 'c', 'd', 'e']
-  if (item.value.qtype === 'single_choice' && item.value.options && !checked.value) {
+  const qt = item.value.qtype
+  const isMulti = qt === 'multi_choice' || qt === 'uncertain'
+  const isObj = isObjective(qt)
+  if (isObj && item.value.options && !checked.value) {
     const li = letters.indexOf(e.key.toLowerCase())
     const ni = Number(e.key) >= 1 && Number(e.key) <= 5 ? Number(e.key) - 1 : -1
     const idx = li >= 0 ? li : ni
     if (idx >= 0 && idx < item.value.options.length) {
-      myAnswer.value = item.value.options[idx].key
+      const key = item.value.options[idx].key
+      if (isMulti) {
+        // 多选/不定项：字母键切换勾选（不自动提交），Enter 提交
+        const cur = Array.isArray(myAnswer.value) ? [...myAnswer.value] : []
+        const at = cur.indexOf(key)
+        if (at >= 0) cur.splice(at, 1)
+        else cur.push(key)
+        myAnswer.value = cur.sort()
+      } else {
+        myAnswer.value = key
+      }
       e.preventDefault(); return
     }
     if (e.key === 'Enter') { check(); e.preventDefault(); return }
@@ -323,9 +349,12 @@ async function loadSubjects() {
   try {
   subjects.value = subjectsForTrack(await api('/api/subjects'))
   // 支持看板跳转预选：/practice?subject=gz199&module=math
+  // 另支持题号定向：?min_number=56&max_number=56（写作模板页「练这篇真题」用）
   const qs = new URLSearchParams((location.hash.split('?')[1] || ''))
   const qsSubject = qs.get('subject')
   const qsModule = qs.get('module')
+  const qsMin = qs.get('min_number')
+  const qsMax = qs.get('max_number')
   const mem = recall('pf_state', {}) || {}
   const qsOverride = qsSubject != null
   const preset = subjects.value.find((s) => s.code === qsSubject)
@@ -338,6 +367,12 @@ async function loadSubjects() {
   }
   if (!qsOverride && mem.year !== undefined) year.value = mem.year
   if (!qsOverride && mem.count) count.value = mem.count
+  if (qsMin != null) minNumber.value = Number(qsMin)
+  if (qsMax != null) maxNumber.value = Number(qsMax)
+  // 带题号定向进来 → 直接开练（用户点的是「练这篇真题」，不该再点一次「开始练习」）
+  if (qsMin != null && qsMax != null && moduleCode.value) {
+    setTimeout(() => start(), 0)
+  }
   } catch (e) {
     if (e.status !== 401) {
       subjectsError.value = e.message
@@ -349,16 +384,32 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
   loadSubjects()
   loadFavorites()
-  // 断点恢复：7 天内的未完成会话给出「继续练习」入口
+  restoreResume()
+})
+/** 断点恢复：7 天内的未完成会话给出「继续练习」入口（按域隔离，只认当前体系） */
+function restoreResume() {
+  resume.value = null
   const saved = recall('pf_session', null)
   if (saved && saved.questions?.length && (saved.idx || 0) < saved.questions.length
       && Date.now() - (saved.savedAt || 0) < 7 * 24 * 3600 * 1000) {
     resume.value = saved
   }
-})
+}
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey)
   saveCheckpoint() // 离开页面即存断点，下次可续刷
+})
+// 切换考试体系 → 科目/模块/断点全部重置（题目与断点都属于当前体系）
+watchTrack(() => {
+  started.value = false
+  questions.value = []
+  subject.value = ''
+  moduleCode.value = ''
+  year.value = null
+  activePack.value = null
+  favoriteOnly.value = false
+  loadSubjects()
+  restoreResume()
 })
 </script>
 
@@ -387,7 +438,8 @@ onBeforeUnmount(() => {
     </div>
 
     <n-card class="filters-card" :bordered="false" style="border-radius:14px; margin-bottom:16px">
-      <div class="packs">
+      <!-- 专项包：仅考研域有题型包；其他域用下方「科目 / 模块」筛选 -->
+      <div v-if="PACKS.length > 1" class="packs">
         <span class="packs-label muted">专项包：</span>
         <n-button v-for="pk in PACKS" :key="pk.label" size="small"
           :disabled="loading || submitting || (!subjects.length && !pk.favorite) || (pk.favorite && !favSet.size)"
@@ -418,7 +470,7 @@ onBeforeUnmount(() => {
     <template v-else-if="item">
       <div class="pstats">
         <span>第 {{ current + 1 }} / {{ questions.length }} 题</span>
-        <span>{{ item.year }} 年真题</span>
+        <span v-if="item.year">{{ item.year }} 年真题</span>
         <span :style="stats.done ? '' : 'opacity:.4'">
           正确率 {{ stats.done ? Math.round((stats.correct / stats.done) * 100) : 0 }}%（{{ stats.correct }}/{{ stats.done }}）
         </span>
@@ -443,7 +495,7 @@ onBeforeUnmount(() => {
               :result="checked ? { your_answer: myAnswer, correct_answer: checked.correct_answer } : null"
               :shared-options="group?.options" retap-submit show-fav :favorited="favSet.has(item.id)"
               :structured="checked?.structured" @confirm="check" @toggle-fav="toggleFav" />
-            <div class="p-actions" v-if="checked || item.qtype !== 'single_choice'">
+            <div class="p-actions" v-if="checked || !isObjective(item.qtype)">
               <n-button v-if="!checked" type="primary" :loading="submitting" :disabled="submitting || myAnswer == null || myAnswer === ''" @click="check">
                 确认答案
               </n-button>
@@ -460,7 +512,7 @@ onBeforeUnmount(() => {
           :structured="checked?.structured" @confirm="check" @toggle-fav="toggleFav" />
         </div>
 
-        <div class="p-actions" v-if="checked || item.qtype !== 'single_choice'">
+        <div class="p-actions" v-if="checked || !isObjective(item.qtype)">
           <span class="kbd-hint">
             <kbd>A</kbd>-<kbd>E</kbd> 选题 · <kbd>Enter</kbd> {{ checked ? '下一题' : '确认' }}
           </span>
@@ -478,6 +530,9 @@ onBeforeUnmount(() => {
             </n-tag>
             <span v-if="checked.correct === false" style="margin-left:10px">
               正确答案：<b style="color:var(--ok)">{{ checked.correct_answer }}</b>
+            </span>
+            <span v-if="checked.partial" style="margin-left:10px; color:var(--warn)">
+              {{ checked.detail }}
             </span>
             <n-tag v-if="checked.disputed" type="warning" size="small" style="margin-left:10px">该题答案存在版本争议</n-tag>
           </div>
@@ -506,8 +561,9 @@ onBeforeUnmount(() => {
 .pf-cell.bad { background:var(--bad-bg); border-color:var(--bad); color:var(--bad-ink); }
 .pf-cell.sub { background:var(--blue-bg); border-color:var(--blue-line); color:var(--blue-deep); }
 .pf-cell.cur { outline:2px solid var(--warn); outline-offset:1px; font-weight:700; }
-.page-seg { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
-.page-seg .n-button { min-height:44px; padding:0 4px; font-size:13px; }
+/* 页签条：flex 均分（按钮数随域而变 —— 软考/会计/公考没有「AI 模拟卷」，
+   固定 4 列会留一条空槽，看上去像少了一个按钮）。公共样式见 style.css。 */
+.page-seg .n-button { padding: 0 4px; font-size: 13px; }
 .filters { display:grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, .8fr) auto; gap:10px; align-items:end; }
 .filter-field { display:grid; gap:6px; min-width:0; font-size:12px; color:var(--t2); }
 .filter-field :deep(.n-base-selection) { min-height:44px; }

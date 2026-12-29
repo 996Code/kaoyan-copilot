@@ -1,9 +1,11 @@
 <script setup>
 const props = defineProps({ embedded: { type: Boolean, default: false } })
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { NSelect, NTabs, NTab } from 'naive-ui'
 import { renderRich } from '../markdown'
 
+const router = useRouter()
 const tab = ref('lunxiao')
 
 const SECTIONS = {
@@ -123,6 +125,25 @@ Several factors may account for this [trend/phenomenon]. **First**, __. **Moreov
   },
 }
 const tabOptions = Object.entries(SECTIONS).map(([k, v]) => ({ label: `${v.name}（${v.score}）`, value: k }))
+
+/* 每个模板对应一类真题写作题（题号即试卷上的题号）：
+ *   管综 56=论证有效性分析 / 57=论说文；英二 47=小作文 / 48=大作文
+ * 「看模板 → 练真题 → AI 评分」这条闭环必须能从模板页一键跳到对应真题。 */
+const PRACTICE_TARGET = {
+  lunxiao: { subject: 'gz199', module: 'writing', number: 56, label: '练论证有效性分析真题' },
+  lunshuo: { subject: 'gz199', module: 'writing', number: 57, label: '练论说文真题' },
+  small: { subject: 'en2', module: 'writing', number: 47, label: '练英二小作文真题' },
+  big: { subject: 'en2', module: 'writing', number: 48, label: '练英二大作文真题' },
+}
+const practiceTarget = computed(() => PRACTICE_TARGET[tab.value] || null)
+function goPractice() {
+  const t = practiceTarget.value
+  if (!t) return
+  router.push({
+    path: '/practice',
+    query: { subject: t.subject, module: t.module, min_number: String(t.number), max_number: String(t.number) },
+  })
+}
 </script>
 
 <template>
@@ -147,6 +168,14 @@ const tabOptions = Object.entries(SECTIONS).map(([k, v]) => ({ label: `${v.name}
         <div class="rich" v-html="renderRich(b.md)"></div>
       </div>
     </div>
+
+    <!-- 闭环出口：看模板 → 练真题 → AI 批改（否则模板页只是个死胡同） -->
+    <div v-if="practiceTarget" class="w-cta panel">
+      <span class="muted w-cta-text">
+        套用这套框架写一篇 {{ SECTIONS[tab].name }}，写完交卷可用 AI 按采分点批改。
+      </span>
+      <n-button type="primary" @click="goPractice">{{ practiceTarget.label }} ›</n-button>
+    </div>
   </div>
 </template>
 
@@ -156,6 +185,8 @@ const tabOptions = Object.entries(SECTIONS).map(([k, v]) => ({ label: `${v.name}
 .kb-head .sub { color:var(--t3); font-size:13px; }
 .wblock { padding:16px 20px; margin-bottom:14px; border-radius:var(--r-card); min-width:0; overflow-wrap:anywhere; }
 .w-content { margin-top:14px; min-width:0; }
+.w-cta { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:16px; padding:14px 18px; border-radius:var(--r-card); }
+.w-cta .w-cta-text { flex:1 1 240px; min-width:0; font-size:13px; }
 .w-tabs :deep(.n-tabs-tab) { min-height:44px; }
 
 .w-select { display: none; }

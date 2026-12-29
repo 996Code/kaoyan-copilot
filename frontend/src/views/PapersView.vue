@@ -4,9 +4,11 @@ import { useRoute } from 'vue-router'
 import { NButton, NEmpty, NSelect, NSpin, NTag } from 'naive-ui'
 import { api } from '../api'
 import { recall, remember } from '../memory'
-import { getTrack, subjectShort, subjectsForTrack } from '../track.js'
+import { getTrack, has, subjectShort, subjectsForTrack, trackCfg } from '../track.js'
+import { watchTrack } from '../composables/useTrack'
 import HistoryView from './HistoryView.vue'
 import AiPaperGen from './AiPaperGen.vue'
+import BreakableText from '../components/BreakableText.vue'
 
 // embedded=true 时作为「练习」页的真题模考页签嵌入：不渲染页面壳与自身页签，固定显示模考内容
 const props = defineProps({
@@ -28,6 +30,10 @@ const pageTab = ref(props.embedded ? 'mock' : (['record', 'ai'].includes(route.q
 watch(() => route.query.tab, (t) => {
   if (!props.embedded) pageTab.value = ['record', 'ai'].includes(t) ? t : 'mock'
 })
+// 未开启 AI 出卷的域：深链 ?tab=ai 回落到真题模考（否则会看到空白的 AI 面板）
+watch(() => has('ai_paper_gen'), (on) => {
+  if (!on && pageTab.value === 'ai') pageTab.value = 'mock'
+}, { immediate: true })
 
 const subjectName = (c) => subjectShort(c, subjectList.value.find((x) => x.code === c)?.name)
 const years = computed(() => {
@@ -41,21 +47,36 @@ const paper = computed(() =>
 const yearPapers = computed(() =>
   (allPapers.value[subject.value] || []).filter((p) => p.year === year.value)
 )
-// 高项按考试大纲分三块：综合知识 / 案例分析 / 论文（块由卷名判定，chips 过滤）
-const isGaoxiang = getTrack() === 'gaoxiang'
+/** 试卷分块（块由卷名关键词判定，chips 过滤）——各域在 track.js 配置里声明 */
+const paperBlocks = computed(() => trackCfg(getTrack()).paperBlocks || [])
 const blockTab = ref('') // '' 全部
-const BLOCKS = [
-  { key: '综合知识', label: '综合知识' },
-  { key: '案例分析', label: '案例分析' },
-  { key: '论文', label: '论文' },
-]
 function blockOf(name) {
-  if ((name || '').indexOf('案例分析') >= 0) return '案例分析'
-  if ((name || '').indexOf('论文') >= 0) return '论文'
-  return '综合知识'
+  const n = name || ''
+  for (const b of paperBlocks.value) {
+    if ((b.match || [b.key]).some((k) => n.indexOf(k) >= 0)) return b.key
+  }
+  return ''
 }
 const yearPapersFiltered = computed(() =>
   blockTab.value ? yearPapers.value.filter((p) => blockOf(p.name) === blockTab.value) : yearPapers.value
+)
+/** 各分块在所选年份的卷数 */
+const blockCounts = computed(() => {
+  const m = {}
+  for (const b of paperBlocks.value) {
+    m[b.key] = yearPapers.value.filter((p) => blockOf(p.name) === b.key).length
+  }
+  return m
+})
+/** 只显示**该年真有卷**的分块：空块（0 卷）纯噪音，点进去还是空页 */
+const visibleBlocks = computed(() => paperBlocks.value.filter((b) => blockCounts.value[b.key] > 0))
+// 切年份后原分块可能已空 → 回落「全部」
+watch([year, visibleBlocks], () => {
+  if (blockTab.value && !visibleBlocks.value.some((b) => b.key === blockTab.value)) blockTab.value = ''
+})
+
+const subjectOptions = computed(() =>
+  subjectList.value.map((x) => ({ label: subjectName(x.code), value: x.code }))
 )
 
 async function load() {
@@ -68,8 +89,10 @@ async function load() {
     const map = {}
     subs.forEach((x, i) => { map[x.code] = pairs[i] })
     allPapers.value = map
+    // 上次选的科目属于别的域（memory.js 已按域隔离，这里只做兜底校验）
+    const remembered = recall('papers_subject', '')
     if (!subject.value || !map[subject.value]) {
-      subject.value = props.subject || recall('papers_subject', '') || subs[0]?.code || ''
+      subject.value = props.subject || (subs.some((x) => x.code === remembered) ? remembered : '') || subs[0]?.code || ''
     }
     if (!year.value || !years.value.includes(year.value)) {
       year.value = years.value[0] // 最新一年
@@ -86,6 +109,18 @@ function pick(c) {
   remember('papers_subject', c)
   year.value = (allPapers.value[c][0] || {}).year ?? null
 }
+function onSubjectChange(c) {
+  if (!c || c === subject.value) return
+  pick(c)
+}
+
+// 路由参数变化（/papers/xingce → /papers/shenlun）：同一组件复用，onMounted 不再触发 → 手动切科目
+watch(() => props.subject, (c) => {
+  if (!c || c === subject.value) return
+  if (!allPapers.value[c]?.length) return
+  subject.value = c
+  year.value = (allPapers.value[c][0] || {}).year ?? null
+})
 
 onMounted(async () => {
   await load()
@@ -98,7 +133,31 @@ onMounted(async () => {
   }
 })
 
+// 切换考试体系 → 科目/年份/分块全部重置并重拉（卷子属于当前体系）
+watchTrack(() => {
+  subject.value = ''
+  year.value = null
+  blockTab.value = ''
+  load()
+})
+
 const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, value: y })))
+
+/** 试卷性质徽标：真题 / 模拟卷 / 押题卷 / 练习卷。
+ *
+ *  判据 = 卷名是否以年份开头（真题卷名都以年份开头：「2017年下半年 综合知识」、
+ *  「2025年上海市公务员…《行测》题」；模拟 / 押题 / 章节练习卷没有年份前缀）。
+ *  跟 track.js 的 paperShortTitle 同一口径 —— 之前这些卷被标成「2026 高项真题」，
+ *  年份是编的、性质也标错了。
+ */
+function paperKind(name) {
+  const n = name || ''
+  if (/^\d{4}/.test(n)) return { text: '真题', cls: 'k-real' }
+  if (n.indexOf('模拟') >= 0) return { text: '模拟卷', cls: 'k-mock' }
+  if (n.indexOf('押题') >= 0) return { text: '押题卷', cls: 'k-mock' }
+  if (n.indexOf('练习') >= 0) return { text: '练习卷', cls: 'k-mock' }
+  return { text: '试卷', cls: 'k-mock' }
+}
 </script>
 
 <template>
@@ -106,7 +165,7 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
     <!-- 页签：真题模考 / AI 模拟卷 / 模考记录（嵌入模式下由父级「练习」页接管） -->
     <div v-if="!embedded" class="page-seg" role="group" aria-label="真题模考板块">
       <n-button size="small" :aria-pressed="pageTab === 'mock'" :type="pageTab === 'mock' ? 'primary' : 'default'" @click="pageTab = 'mock'">真题模考</n-button>
-      <n-button size="small" :aria-pressed="pageTab === 'ai'" :type="pageTab === 'ai' ? 'primary' : 'default'" @click="pageTab = 'ai'">AI 模拟卷</n-button>
+      <n-button v-if="has('ai_paper_gen')" size="small" :aria-pressed="pageTab === 'ai'" :type="pageTab === 'ai' ? 'primary' : 'default'" @click="pageTab = 'ai'">AI 模拟卷</n-button>
       <n-button size="small" :aria-pressed="pageTab === 'record'" :type="pageTab === 'record' ? 'primary' : 'default'" @click="pageTab = 'record'">模考记录</n-button>
     </div>
 
@@ -116,52 +175,75 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
     <AiPaperGen v-else-if="pageTab === 'ai'" />
 
     <template v-else>
-      <!-- 科目选择（多科目才显示）+ 年份下拉 -->
-      <div v-if="subjectList.length > 1" class="subj-bar">
-        <div class="subject-segment" role="group" aria-label="模考科目">
-        <n-button v-for="c in subjectList.map((x) => x.code)" :key="c" size="small" :disabled="loading"
-          :aria-pressed="subject === c" :type="subject === c ? 'primary' : 'default'" @click="pick(c)">
-          {{ subjectName(c) }}
-        </n-button>
+      <!-- 筛选：科目 + 年份（各域多科目，统一用下拉：省掉一整段按钮网格，首屏留给卷卡） -->
+      <div class="filter-row">
+        <div class="filter-field">
+          <span>科目</span>
+          <n-select v-model:value="subject" aria-label="模考科目" :input-props="{ 'aria-label': '模考科目' }"
+            :disabled="loading" :options="subjectOptions" @update:value="onSubjectChange" />
         </div>
-        <div class="year-field"><span>年份</span><n-select v-model:value="year" aria-label="试卷年份" :input-props="{ 'aria-label': '试卷年份' }" :disabled="loading || !years.length" :options="yearOptions" placeholder="选择年份" /></div>
+        <div class="filter-field">
+          <span>年份</span>
+          <n-select v-model:value="year" aria-label="试卷年份" :input-props="{ 'aria-label': '试卷年份' }"
+            :disabled="loading || !years.length" :options="yearOptions" placeholder="选择年份" />
+        </div>
       </div>
 
       <div v-if="loading" style="display:flex;justify-content:center;padding:80px 0"><n-spin size="large" /></div>
       <div v-else-if="loadError" class="error-state" role="alert">{{ loadError }} <n-button @click="load">重试试卷加载</n-button></div>
 
       <template v-else-if="subject && paper">
-        <!-- 高项：按考试大纲三块筛选（综合知识/案例分析/论文） -->
-        <div v-if="isGaoxiang" class="muted" style="font-size:12px; margin:0 0 8px">
-          高项自 2024 起一年一考（5 月机考），同场考试分多批次上机，各批次题本不同——「第1/第2批次」均为真实批次卷，历年真题间部分题目复用属考试常态。
-        </div>
-        <div v-if="isGaoxiang" class="block-tabs" role="group" aria-label="试卷分块与年份">
+        <!-- 分块筛选：只列该年真有卷的块（空块是噪音），只有一个块时不占行 -->
+        <div v-if="visibleBlocks.length > 1" class="block-tabs" role="group" aria-label="试卷分块">
           <n-button size="small" :type="blockTab === '' ? 'primary' : 'default'" @click="blockTab = ''">全部（{{ yearPapers.length }}）</n-button>
-          <n-button v-for="b in BLOCKS" :key="b.key" size="small" :type="blockTab === b.key ? 'primary' : 'default'" @click="blockTab = b.key">
-            {{ b.label }}（{{ yearPapers.filter((p) => blockOf(p.name) === b.key).length }}）
+          <n-button v-for="b in visibleBlocks" :key="b.key" size="small" :type="blockTab === b.key ? 'primary' : 'default'" @click="blockTab = b.key">
+            {{ b.label }}（{{ blockCounts[b.key] }}）
           </n-button>
-          <div class="year-field year-inline"><n-select v-model:value="year" aria-label="试卷年份" :input-props="{ 'aria-label': '试卷年份' }" :disabled="loading || !years.length" :options="yearOptions" placeholder="年份" size="small" /></div>
         </div>
         <!-- 选中年份的试卷卡：考研一年一套，高项一年多批次，全部渲染 -->
-        <div v-if="!yearPapersFiltered.length" class="muted" style="padding:28px 0; text-align:center">
+        <div v-if="!yearPapersFiltered.length" class="muted empty-hint">
           {{ year }} 年该考试块暂无收录试卷（源卷录入进度所限），可切换年份或考试块。
         </div>
-        <div v-for="hp in yearPapersFiltered" :key="hp.id" class="paper-hero panel" style="margin-bottom:12px">
-          <div class="ph-year">{{ hp.year }}</div>
-          <div class="ph-name">{{ hp.name }}</div>
-          <div class="ph-meta muted">
-            {{ hp.total_score }} 分 · {{ hp.duration_minutes }} 分钟
-            · {{ hp.question_count ?? '—' }} 题
-            <n-tag v-if="isGaoxiang && hp.question_count != null && hp.total_score != null && hp.question_count < hp.total_score * 0.9"
-              size="tiny" type="warning" :bordered="false">源卷收录不全</n-tag>
+        <div v-else class="paper-list">
+          <div v-for="hp in yearPapersFiltered" :key="hp.id" class="paper-card panel">
+            <div class="pc-head">
+              <span class="pc-kind" :class="paperKind(hp.name).cls">{{ paperKind(hp.name).text }}</span>
+              <div class="pc-name"><BreakableText :text="hp.name" /></div>
+            </div>
+            <div class="pc-meta muted">
+              <span>{{ hp.total_score }} 分</span>
+              <span>{{ hp.duration_minutes }} 分钟</span>
+              <template v-if="hp.choice">
+                <span>候选 {{ hp.choice.units }} 道{{ hp.choice.block }}（选 {{ hp.choice.choose }} 道）</span>
+              </template>
+              <template v-else>
+                <span>{{ hp.question_count ?? '—' }} 题</span>
+              </template>
+              <n-tag v-if="hp.incomplete" size="tiny" type="warning" :bordered="false">源卷收录不全</n-tag>
+            </div>
+            <!-- 收录不全时把「实际收录到多少分」说出来，否则「75 分」与实际题数对不上，
+                 用户做完发现分母不是 75，会以为平台算错 -->
+            <div v-if="hp.incomplete && hp.score_got" class="pc-got muted">
+              实际收录 {{ hp.score_got }} 分（满分 {{ hp.total_score }} 分）
+            </div>
+            <!-- 用户状态徽章：考没考过、能不能接着做，一眼看到（不用点进去才知道） -->
+            <div v-if="hp.in_progress || hp.best_score != null" class="pc-status">
+              <n-tag v-if="hp.in_progress" size="small" type="warning" :bordered="false">进行中 · 可续答</n-tag>
+              <n-tag v-if="hp.best_score != null" size="small" type="success" :bordered="false">
+                最高 {{ hp.best_score }}<template v-if="hp.best_total"> / {{ hp.best_total }}</template>
+              </n-tag>
+              <span v-if="hp.attempts > 1" class="muted pc-tries">已考 {{ hp.attempts }} 次</span>
+            </div>
+            <n-button type="primary" size="large" class="pc-go"
+              @click="$router.push(`/exam/${hp.id}`)">
+              {{ hp.in_progress ? '继续模考' : '开始模考' }}
+            </n-button>
           </div>
-          <n-button type="primary" size="large" style="margin-top:16px; width:100%"
-            @click="$router.push(`/exam/${hp.id}`)">
-            开始模考
-          </n-button>
         </div>
-        <p class="muted" style="font-size:12px; text-align:center; margin-top:10px">
-          断点续答：中途退出自动保存，回来继续
+        <p class="muted foot-hint">断点续答：中途退出自动保存，回来继续</p>
+        <!-- 各域考试说明（软考一年两考 / 批次卷说明） -->
+        <p v-if="paperBlocks.length && trackCfg(getTrack()).papersNote" class="muted papers-note">
+          {{ trackCfg(getTrack()).papersNote }}
         </p>
       </template>
 
@@ -171,27 +253,31 @@ const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, 
 </template>
 
 <style scoped>
-.page-seg { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); margin:14px 0 12px; }
-.page-seg .n-button { min-height:44px; }
-.subj-bar { display:grid; grid-template-columns:minmax(0,1fr) minmax(140px,180px); align-items:end; gap:14px; margin:14px 0 12px; }
-.subject-segment { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); max-width:360px; gap:4px; padding:4px; border-radius:8px; background:var(--line-soft); }
-.subject-segment .n-button { min-width:0; min-height:44px; }
-.year-field { display:grid; gap:6px; min-width:0; font-size:12px; color:var(--t2); }
-.year-field :deep(.n-base-selection) { min-height:44px; }
-.error-state { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin:14px 0; }
-.paper-hero .n-button { min-height:44px; }
-.block-tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap; align-items:center; }
-.block-tabs .year-inline { margin-left:auto; width:132px; }
-.block-tabs .year-inline .n-base-selection { min-height:32px; }
-.paper-hero { padding: 28px 24px; text-align: center; border-radius: var(--r-card); }
-.ph-year { font-size: 34px; font-weight: 900; color: var(--blue); font-variant-numeric: tabular-nums; line-height: 1; }
-.ph-name { font-size: 15px; margin: 10px 0 4px; font-weight: 600; }
-.ph-meta { font-size: 12.5px; }
+/* 筛选行：科目 + 年份并排两格（手机各占一半，桌面科目更宽） */
+.filter-row { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 10px; margin: 12px 0 10px; }
+.filter-field { display: grid; gap: 5px; min-width: 0; font-size: 12px; color: var(--t2); }
+.filter-field :deep(.n-base-selection) { min-height: 44px; }
+.block-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; align-items: center; }
+.block-tabs .n-button { min-height: 36px; }
+.empty-hint { padding: 26px 0; text-align: center; font-size: 13px; }
+/* 卷卡网格：手机 1 列，桌面自动多列（1240px 宽时 3 列） */
+.paper-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.paper-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: var(--r-card); }
+.pc-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+/* 性质徽标：真题用主色（权威），模拟/押题/练习用弱化灰（不跟真题抢注意力） */
+.pc-kind { flex: none; font-size: 11px; font-weight: 700; line-height: 1.6; padding: 1px 6px; border-radius: var(--r-tag); }
+.pc-kind.k-real { background: var(--blue-bg); color: var(--blue-deep); }
+.pc-kind.k-mock { background: var(--line-soft); color: var(--t2); }
+.pc-name { font-size: 15px; font-weight: 600; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
+.pc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; }
+.pc-got { font-size: 12px; }
+.pc-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pc-tries { font-size: 12px; }
+.pc-go { margin-top: auto; width: 100%; }
+.foot-hint { font-size: 12px; text-align: center; margin-top: 12px; }
+.papers-note { font-size: 12px; line-height: 1.65; margin: 10px 0 0; }
 @media (max-width: 768px) {
-  .subj-bar { grid-template-columns:minmax(0,1fr); }
-  .subject-segment { max-width:none; }
-  .year-field { grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px; }
-  .paper-hero { padding:24px 16px; }
-  .ph-name, .ph-meta { overflow-wrap:anywhere; }
+  .paper-card { padding: 13px 14px; }
+  .block-tabs .n-button { min-height: 40px; }
 }
 </style>
