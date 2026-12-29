@@ -18,3 +18,12 @@ frontend/dist/
 
 # 系统
 .DS_Store
+
+# 本地快照 / 评审素材 / 工具目录（不入库）
+data/snapshots/
+docs/_review/
+.zcode/
+backend/scripts/fixtures/*.bak-*
+
+# macOS 专用的 Swift OCR 编译产物（架构绑定，服务器无用；源码 .swift 入库）
+backend/scripts/ocr/pdf_ocr
