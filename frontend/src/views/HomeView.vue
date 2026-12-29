@@ -7,7 +7,7 @@ import { useMediaQuery } from '../composables/useMediaQuery'
 import { watchTrack } from '../composables/useTrack'
 import { recall } from '../memory'
 import { getTrack, has, subjectLabel, subjectShort, subjectsForTrack, trackCfg } from '../track.js'
-import { daysLeftText } from '../examdate.js'
+import { daysLeftText, calendarEmptyText } from '../examdate.js'
 import { scoreView } from '../score'
 
 const plan = ref(null)
@@ -99,6 +99,19 @@ const wordPercent = computed(() =>
 const maxAcc = computed(() =>
   Math.max(100, ...(plan.value?.recent_accuracy || []).map((x) => x.accuracy))
 )
+/** 近 7 天正确率固定画 7 格（今天在最右）：后端只回「有作答的日子」，不补齐的话
+ *  新用户只有 1 天数据时，那一根柱子会被 flex 拉成整行宽，看着像一条满格进度条。 */
+const weekBars = computed(() => {
+  const byDate = new Map((plan.value?.recent_accuracy || []).map((d) => [d.date, d]))
+  const out = []
+  for (let i = 6; i >= 0; i--) {
+    const dt = new Date()
+    dt.setDate(dt.getDate() - i)
+    const key = `${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+    out.push(byDate.get(key) || { date: key, accuracy: null, attempts: 0 })
+  }
+  return out
+})
 const sortedModules = computed(() =>
   [...(plan.value?.modules_accuracy || [])].sort((a, b) => (a.accuracy ?? 0) - (b.accuracy ?? 0))
 )
@@ -263,7 +276,7 @@ const histScore = (h) => {
       <div class="panel-h"><b>冲刺日历</b>
         <span class="cal-hint muted">{{ daysLeftText(calendar.days_left) }}</span>
       </div>
-      <div class="cal-grid">
+      <div v-if="calendar.days.length" class="cal-grid">
         <div v-for="d in calendar.days.slice(0, 14)" :key="d.date" class="cal-day"
           :class="{ today: d.is_today, past: d.is_past, exam: d.is_exam_day, studied: d.studied }"
           :title="d.date + ' · ' + d.phase + (d.studied ? ' · 已学习' : '')">
@@ -271,7 +284,9 @@ const histScore = (h) => {
           <span class="cd-dot" :class="{ on: d.studied, exam: d.is_exam_day }"></span>
         </div>
       </div>
-      <div class="cal-legend muted">天数 · ●已学 · ◆考试日</div>
+      <!-- 考试日已过 / 未设置日期：后端回空列表，给一句说明而不是留一片空白 -->
+      <div v-else class="cal-empty muted">{{ calendarEmptyText(calendar.days_left) }}</div>
+      <div v-if="calendar.days.length" class="cal-legend muted">天数 · ●已学 · ◆考试日</div>
     </div>
 
     <!-- 数据区 Tab（置于面板上方，移动端显示） -->
@@ -348,14 +363,14 @@ const histScore = (h) => {
       <div v-show="showTab('week')">
         <div class="panel">
           <div class="panel-h"><b>近 7 天正确率</b></div>
-          <div class="week">
-            <div v-for="d in plan.recent_accuracy" :key="d.date" class="wc">
-              <span class="wv">{{ d.accuracy }}%</span>
-              <div class="wbar-wrap"><div class="wbar" :class="{ lo: d.accuracy < 60 }"
+          <div class="week" :class="{ bare: !plan.recent_accuracy.length }">
+            <div v-for="d in weekBars" :key="d.date" class="wc">
+              <span class="wv">{{ d.accuracy == null ? '' : d.accuracy + '%' }}</span>
+              <div class="wbar-wrap"><div v-if="d.accuracy != null" class="wbar" :class="{ lo: d.accuracy < 60 }"
                 :style="{ height: (d.accuracy / maxAcc) * 100 + '%' }"></div></div>
               <span class="wd">{{ d.date }}</span>
             </div>
-            <div v-if="!plan.recent_accuracy.length" class="cnt" style="padding:12px">暂无数据</div>
+            <div v-if="!plan.recent_accuracy.length" class="cnt week-empty">近 7 天还没有作答，练几题就能看到走势</div>
           </div>
         </div>
         <div class="panel">
@@ -423,13 +438,20 @@ const histScore = (h) => {
 .bar-cell { width: 160px; }
 .cnt { color: var(--t3); font-size: 12.5px; }
 
-.week { display: flex; gap: 10px; align-items: flex-end; height: 110px; padding: 14px 16px; }
-.wc { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; justify-content: flex-end; height: 100%; }
-.wbar-wrap { flex: 1; width: 64%; display: flex; align-items: flex-end; }
-.wbar { width: 100%; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, #4D9AFF, var(--blue)); }
+/* 140px：扣掉上下内边距和两行标签，柱子本身还有 ~70px，100% 与 30% 一眼能分出来 */
+.week { position: relative; display: flex; gap: 10px; align-items: flex-end; height: 140px; padding: 14px 16px; }
+.wc { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; justify-content: flex-end; height: 100%; }
+/* 每格底部一道细基线：没作答的日子也看得出是「空着的格」而不是没有这一天 */
+.wbar-wrap { flex: 1; width: 64%; display: flex; align-items: flex-end;
+  background: linear-gradient(to top, var(--line-soft) 0 2px, transparent 2px); }
+.wbar { width: 100%; min-height: 3px; border-radius: 4px 4px 0 0; background: linear-gradient(180deg, #4D9AFF, var(--blue)); }
 .wbar.lo { background: linear-gradient(180deg, #FFB87E, var(--warn)); }
 .wv { font-size: 11.5px; color: var(--t2); font-variant-numeric: tabular-nums; }
 .wd { font-size: 10.5px; color: var(--t3); }
+/* 一笔作答都没有：坐标轴淡出，中间给一句引导 */
+.week.bare .wc { opacity: .45; }
+.week-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
+  padding: 0 24px; font-size: 13px; }
 
 .hist { display: flex; align-items: center; gap: 10px; padding: 11px 18px; border-bottom: 1px solid var(--line-soft); cursor: pointer; font-size: 13px; }
 .hist:last-child { border-bottom: none; }
@@ -459,6 +481,7 @@ const histScore = (h) => {
 .cd-dot.on { background: var(--blue); }
 .cd-dot.exam { background: #fff; }
 .cal-legend { display: flex; gap: 12px; font-size: 10.5px; padding: 0 12px 8px; }
+.cal-empty { padding: 12px; font-size: 12.5px; line-height: 1.6; }
 .exam-mark { color: var(--bad); }
 
 /* 移动端 hero：仅手机显示 */
@@ -490,6 +513,8 @@ const histScore = (h) => {
   .tr-cell { min-width: 0; }
   .tr-v { white-space: nowrap; }
   .tr-bar-v, .tr-bar-d, .wd, .wv, .cal-legend { font-size: 12px; }
+  /* 7 格柱状图在 390px 下每格只有 ~40px：收窄间距，日期「12-29」才不挤 */
+  .week { gap: 6px; padding: 12px 10px; }
   .tr-bars { overflow-x: auto; }
   .tr-bar-col { min-width: 44px; }
   .trend-grid { grid-template-columns: minmax(0, 1fr); }

@@ -17,3 +17,11 @@ export function heroDays(n) {
   if (n == null || !Number.isFinite(n) || n < 0) return null
   return Math.ceil(n)
 }
+
+/** 冲刺日历一格都没有时的说明（后端在考试日已过 / 未设置日期时回空列表）：
+ *  没有这句，卡片只剩标题和图例、中间一片空白，像页面坏了。
+ *  「考试已结束」已由右上角的 daysLeftText 说了，这里不重复。 */
+export function calendarEmptyText(n) {
+  if (n == null || !Number.isFinite(n)) return '还没有设置考试日期'
+  return '新的考试日期公布后，这里会重新排出冲刺计划'
+}

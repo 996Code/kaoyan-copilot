@@ -222,6 +222,8 @@ function choicePayload() {
 /* ---------- 当前题目 ---------- */
 const item = computed(() => flat.value[current.value] || null)
 const answeredCount = computed(() => flat.value.filter((it) => answers[String(it.q.id)] != null && answers[String(it.q.id)] !== '').length)
+/** 当前题是否客观题：主观题（案例/论文）没有选项，键盘 A-E 不生效，底部提示就不该写「A-E 选题」 */
+const curObjective = computed(() => { const q = item.value?.q; return !q || isObjective(q.qtype) })
 const sectionName = computed(() => {
   const name = item.value ? sections.value[item.value.sectionIndex]?.name : ''
   if (!name) return ''
@@ -461,7 +463,7 @@ onBeforeUnmount(() => {
                   <n-button quaternary :disabled="current === 0" @click="goto(current - 1)">← 上一题</n-button>
                 </span>
                 <span class="kbd-hint">
-                  <kbd>A</kbd>-<kbd>E</kbd> 选题 · <kbd>←</kbd><kbd>→</kbd> 切题
+                  <template v-if="curObjective"><kbd>A</kbd>-<kbd>E</kbd> 选题 · </template><kbd>←</kbd><kbd>→</kbd> 切题
                 </span>
                 <n-button type="primary" ghost :disabled="current === flat.length - 1" @click="goto(current + 1)">
                   下一题 →

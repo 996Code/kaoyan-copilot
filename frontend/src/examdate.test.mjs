@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { daysLeftText, heroDays } from './examdate.js'
+import { daysLeftText, heroDays, calendarEmptyText } from './examdate.js'
 
 test('daysLeftText：正数拼「N天后考试」', () => {
   assert.equal(daysLeftText(40), '40天后考试')
@@ -19,4 +19,12 @@ test('heroDays：不再把 0 当「没配置」回落成 40', () => {
   assert.equal(heroDays(0), 0)
   assert.equal(heroDays(-10), null)
   assert.equal(heroDays(null), null)
+})
+
+test('calendarEmptyText：考试日已过 / 未设置日期都要给一句说明，不能留空白卡片', () => {
+  // 「考试已结束」由 daysLeftText 放在右上角，空态正文只补「接下来会怎样」，不重复
+  assert.match(calendarEmptyText(-10), /重新排出冲刺计划/)
+  assert.doesNotMatch(calendarEmptyText(-10), /考试已结束/)
+  assert.equal(calendarEmptyText(null), '还没有设置考试日期')
+  assert.equal(calendarEmptyText(undefined), '还没有设置考试日期')
 })
