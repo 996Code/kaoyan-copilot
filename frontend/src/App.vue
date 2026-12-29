@@ -12,6 +12,7 @@ import Lightbox from './components/Lightbox.vue'
 import GoalSetupModal from './components/GoalSetupModal.vue'
 import { TRACKS, brandTitle, configVersion, currentTrack, getTrack, setTrack, trackCfg } from './track.js'
 import { buildThemeOverrides } from './theme.js'
+import { calendarDaysLeft } from './examdate.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -27,9 +28,9 @@ const track = computed(() => currentTrack.value)
 const daysLeft = computed(() => {
   void configVersion.value // 服务端配置覆盖后重算
   const iso = trackCfg(track.value).exam_date
-  if (!iso) return 0
-  const d = Math.ceil((new Date(`${iso}T09:00:00+08:00`).getTime() - Date.now()) / 86400000)
-  return d > 0 ? d : 0
+  // 按日历天数算（与首页日历/服务端同口径）；≤0（当天/已过/未配置）不显示胶囊
+  const d = calendarDaysLeft(iso)
+  return d != null && d > 0 ? d : 0
 })
 /** 功能开关（后端 tracks 配置的镜像）：新增考试域只改 track.js，不动各视图 */
 const caps = computed(() => {

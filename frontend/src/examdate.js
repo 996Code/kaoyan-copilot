@@ -18,6 +18,17 @@ export function heroDays(n) {
   return Math.ceil(n)
 }
 
+/** 距考试日还有几个「日历天」：按本地日历日期相减，与服务端 `(exam_date - today).days` 同口径。
+ *  不能按「开考时刻 09:00」向上取整——那样每天 0:00–9:00 顶栏/登录页会比首页日历多算一天
+ *  （12-30 凌晨顶栏 354、日历 353，同屏两个数字打架）。考试当天 = 0，已过为负。 */
+export function calendarDaysLeft(iso, now = new Date()) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '')
+  if (!m) return null
+  const exam = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((exam - today) / 86400000)
+}
+
 /** 冲刺日历一格都没有时的说明（后端在考试日已过 / 未设置日期时回空列表）：
  *  没有这句，卡片只剩标题和图例、中间一片空白，像页面坏了。
  *  「考试已结束」已由右上角的 daysLeftText 说了，这里不重复。 */

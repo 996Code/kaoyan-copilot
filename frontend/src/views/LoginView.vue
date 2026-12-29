@@ -4,7 +4,7 @@ import { NButton, NInput } from 'naive-ui'
 import { api, setToken } from '../api'
 import AppIcon from '../components/AppIcon.vue'
 import { CATEGORIES, TRACKS, configVersion, getTrack, setTrack, tracksInCategory } from '../track.js'
-import { heroDays } from '../examdate.js'
+import { heroDays, calendarDaysLeft } from '../examdate.js'
 
 const username = ref('')
 const password = ref('')
@@ -29,11 +29,9 @@ const isKaoyan = computed(() => track.value === 'kaoyan')
 /* 倒计时读服务端配置的考试日期（与 App.vue 同一口径，不写死日期） */
 const daysLeft = computed(() => {
   void configVersion.value
-  const iso = TRACKS[track.value]?.exam_date
-  if (!iso) return null
-  // 带符号：>0 剩余天数 / 0 考试当天 / <0 已过。**不要把 ≤0 压成 0**——
-  // 旧写法 `daysLeft || 40` 会把「考试已过/当天」当成「没配置」回落成写死的 40 天。
-  return Math.ceil((new Date(`${iso}T09:00:00+08:00`).getTime() - Date.now()) / 86400000)
+  // 带符号的日历天数：>0 剩余 / 0 考试当天 / <0 已过（与首页日历、顶栏同口径）。
+  // **不要把 ≤0 压成 0**——旧写法 `daysLeft || 40` 会把「考试已过/当天」当成「没配置」回落成写死的 40 天。
+  return calendarDaysLeft(TRACKS[track.value]?.exam_date)
 })
 /* hero 大数字：>0 显示天数，0 = 今天考试，<0 / 未配置 → null（回落到体系名） */
 const heroNum = computed(() => (isKaoyan.value ? heroDays(daysLeft.value) : null))
