@@ -3,14 +3,25 @@
 数据源：data/raw/ruankao/data/banks/itpm.json（awesome-ruankao 真题与章节题，
 仅个人学习用途，原始仓库 data 目录不入 git）。
 
-落地：
-  - subjects: gaoxiang（track='gaoxiang'，幂等 upsert；既有 gz199/en2 标 track='kaoyan'）
-  - modules:  章节练习的教程章（中文）+ 案例分析 + 论文写作
-  - knowledge_points: knowledge 全路径去重（挂到首段匹配的模块）
-  - papers: 真题期次 × 1（综合知识卷，75 题/150 分钟），paper_questions 按题号排序
-  - questions: 综合知识单选（真题+章节）、案例子题（essay，参考答案入 answer）、论文（essay，写作要点入 answer）
+**本脚本的角色（2026-12-21 明确）**
+--------------------------------------
+它是**引导脚本**：建科目 / 模块 / 考点，并把 itpm.json 的题灌进题库。
+它**不是**客观卷与主观卷的最终所有者：
 
-用法（backend 目录）：.venv/bin/python -I scripts/import_gaoxiang.py [--reset]
+  * 客观卷（综合知识）：所有者是 `rebuild_gaoxiang_objective_papers.py`
+    —— 多源聚类去重 + 人工核对的补缺题 + 答案裁决表，题号是原卷题号。
+  * 案例卷：所有者是 `fix_gaoxiang_case_papers.py`（大题=题组，小问分值和正好 25）。
+  * 论文卷：所有者是 `fix_gaoxiang_essay_papers.py`。
+
+**在已跑完整条流水线的库上再跑本脚本会产生重复数据**
+（客观题、案例子题、论文题各来一遍，且 extra 补题会另建两张平行卷）。
+所以这里加了 `--bootstrap-only`：只建科目/模块/考点，不灌题、不建卷。
+新建库（空库）时仍然可以照常跑完整流程。
+
+用法（backend 目录）：
+  .venv/bin/python -I scripts/import_gaoxiang.py                # 完整导入（空库首次）
+  .venv/bin/python -I scripts/import_gaoxiang.py --bootstrap-only  # 只建结构，不灌题
+  .venv/bin/python -I scripts/import_gaoxiang.py --reset       # 清高项域数据后重导
 幂等：按 source_note='ruankao:'+原始id 查重，重复导入跳过；--reset 只删高项域数据后重导。
 """
 
@@ -25,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlalchemy import select  # noqa: E402
 
 from app.core.db import SessionLocal  # noqa: E402
+from app.core.paper_lookup import find_paper  # noqa: E402
 from app.models import (  # noqa: E402
     KnowledgePoint, Module, Paper, PaperQuestion, PaperSection, Question,
     QuestionGroup, Subject, question_knowledge_point,
@@ -114,7 +126,7 @@ def upsert_kp(session, module, name: str, sort: int):
     return kp
 
 
-def main(reset: bool) -> None:
+def main(reset: bool, bootstrap_only: bool = False) -> None:
     bank = json_load()
     choices, cases, essays = bank["choices"], bank["cases"], bank["essays"]
 
@@ -123,10 +135,16 @@ def main(reset: bool) -> None:
         session.flush()
 
         if reset:
-            # 只清高项域：题（source_note 前缀 ruankao:）相关引用
+            # 只清高项域：题按**所属模块**收窄（不按 source_note 前缀——
+            # 新接入的软考科目也用 ruankao: 前缀，按前缀删会连别人的题一起删）。
+            gx_mod_ids = list(
+                session.scalars(
+                    select(Module.id).where(Module.subject_id == subject.id)
+                ).all()
+            )
             old_ids = session.scalars(
-                select(Question.id).where(Question.source_note.like("ruankao:%"))
-            ).all()
+                select(Question.id).where(Question.module_id.in_(gx_mod_ids))
+            ).all() if gx_mod_ids else []
             gx_group_ids = session.scalars(
                 select(QuestionGroup.id).join(
                     Module, QuestionGroup.module_id == Module.id
@@ -165,9 +183,13 @@ def main(reset: bool) -> None:
                     QuestionGroup.id.in_(gx_group_ids)
                 ).delete(synchronize_session=False)
             # 先删 sections（有 FK），再删卷
+            # **只删高项自己的卷**：软考五个资格的 source 都是 'ruankao'，
+            # 按 source 全删会把新接入的科目（分析师/架构师/网规师/规管师）的卷整批删光。
             from app.models import PaperSection as _PSDel  # noqa
             old_paper_ids = session.scalars(
-                select(Paper.id).where(Paper.source == "ruankao")
+                select(Paper.id).where(
+                    Paper.subject_id == subject.id, Paper.source == "ruankao"
+                )
             ).all()
             if old_paper_ids:
                 session.execute(
@@ -270,6 +292,14 @@ def main(reset: bool) -> None:
         session.flush()
         print(f"考点 {len(kp_rows)} 个")
 
+        if bootstrap_only:
+            # 只建结构（科目/模块/考点），不灌题、不建卷 —— 卷与题由各自的所有者脚本负责
+            # （客观卷 rebuild_gaoxiang_objective_papers.py / 案例卷 fix_gaoxiang_case_papers.py
+            #   / 论文卷 fix_gaoxiang_essay_papers.py）。
+            session.commit()
+            print("bootstrap-only：只建科目/模块/考点，跳过灌题与建卷 ✅")
+            return
+
         # ---- 综合知识选择题 ----
         created = skipped = 0
         qid_by_src = {}
@@ -321,7 +351,7 @@ def main(reset: bool) -> None:
                 by_term[q["term"]].append(q)
         papers = 0
         for term in sorted(by_term):
-            if session.scalar(select(Paper).where(Paper.source == "ruankao", Paper.name == f"{term} 综合知识")):
+            if find_paper(session, subject.id, f"{term} 综合知识"):
                 continue
             qs = sorted(by_term[term], key=lambda x: x.get("questionNo") or 0)
             paper = Paper(
@@ -430,7 +460,7 @@ def main(reset: bool) -> None:
             n_papers = 0
             for term in sorted(by_term2):
                 pname = f"{term} {kind_name}"
-                if session.scalar(select(Paper).where(Paper.source == "ruankao", Paper.name == pname)):
+                if find_paper(session, subject.id, pname):
                     continue
                 paper = Paper(
                     name=pname, year=year_of(term), subject_id=subject.id,
@@ -464,7 +494,7 @@ def main(reset: bool) -> None:
         n_case = 0
         for term in sorted(by_term3):
             pname = f"{term} 案例分析"
-            if session.scalar(select(Paper).where(Paper.source == "ruankao", Paper.name == pname)):
+            if find_paper(session, subject.id, pname):
                 continue
             paper = Paper(
                 name=pname, year=year_of(term), subject_id=subject.id,
@@ -514,9 +544,7 @@ def main(reset: bool) -> None:
             merged = 0
             for term, qs in extra.items():
                 pname = f"{term} 综合知识"
-                paper = session.scalar(
-                    select(Paper).where(Paper.source == "ruankao", Paper.name == pname)
-                )
+                paper = find_paper(session, subject.id, pname)
                 if paper is None:
                     paper = Paper(
                         name=pname, year=year_of(term), subject_id=subject.id,
@@ -582,4 +610,10 @@ def json_load():
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--reset", action="store_true", help="先删高项域旧数据再重导")
-    main(ap.parse_args().reset)
+    ap.add_argument(
+        "--bootstrap-only",
+        action="store_true",
+        help="只建科目/模块/考点，不灌题不建卷（已跑过完整流水线的库用这个）",
+    )
+    args = ap.parse_args()
+    main(args.reset, args.bootstrap_only)

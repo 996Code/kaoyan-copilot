@@ -1,216 +1,394 @@
 {
- "schema": 2,
- "note": "高项客观题答案裁决表（遗留 C）。信管网/开源题库/extra fixture 三方交叉 + 教材推理产出。",
+ "schema": 3,
+ "note": "高项客观题答案裁决表。键「期次|题号」保留为**历史键**（重建时题号会重新分配，所以真正生效的是 fingerprint + answer_text；题号只作兜底与留痕）。fingerprint = 题干归一化指纹（与 rebuild_gaoxiang_objective_papers.py 同口径），answer_text = 裁决答案对应的**选项文字**（不依赖字母，上游换选项顺序也不怕）。",
  "verdicts": {
   "2017年下半年|28": {
    "answer": "B",
+   "answer_text": "要约",
+   "fingerprint": "甲公司因业务开展需要拟购买10部手机便向乙公司发出传真要求以2000元/台的价格购买10部手机并要求乙公司在一周内送货上门根据中华人民共和国合同法为甲公司向乙公司发出传真的行为属于◻",
    "reason": "内容具体确定（标的/数量/价格/期限）且表明受承诺人约束 → 要约。信管网给 D 与其自身题干矛盾，按教材定 B。",
    "source": "教材推理",
-   "question_id": 643616
+   "question_id": 643616,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "拟购买10部手机"
   },
-  "2017年下半年|48": {
+  "2017年下半年|31": {
    "answer": "D",
+   "answer_text": "问题日志",
+   "fingerprint": "◻不属于项目干系人管理的输入",
    "reason": "管理干系人的输入 = 干系人管理计划、沟通管理计划、变更日志、组织过程资产。",
    "source": "教材推理",
-   "question_id": 16680
+   "question_id": 16680,
+   "upstream_answer": "B",
+   "upstream_letter": "D",
+   "anchor": "不属于项目干系人管理的输入"
   },
-  "2017年下半年|37": {
+  "2017年下半年|58": {
    "answer": "B",
+   "answer_text": "95",
+   "fingerprint": "某系统集成项目包含了三个软件模块现在估算项目成本时项目经理考虑到其中的模块a技术成熟已在以前类似项目中多次使用并成功交付所以项目经理忽略了a的开发成本只给a预留了5万元以防意外发生然后估算了b的成本为50万元c的成本为30万元应急储备10万元三者集成成本为5万元并预留了项目的10万元管理储备如果你是项目组成成员该项目的成本基准是◻万元项目预算是◻万元项目开始执行后当项目的进度绩效指数spi为06时项目实际花费70万元超出预算10万元如果不加以纠偏请根据当前项目进展估算该通目的完工估算值◻为◻万元",
    "reason": "成本基准 = 50+30+5+10(应急储备) = 95 万元；总预算 = 95+10(管理储备) = 105。信管网/awesome 均给 B。",
    "source": "多源一致",
-   "question_id": 16686
+   "question_id": null,
+   "upstream_answer": "C",
+   "upstream_letter": "B",
+   "anchor": "预留了5万元"
   },
-  "2017年下半年|68": {
+  "2017年下半年|64": {
    "answer": "D",
+   "answer_text": "评价成本",
+   "fingerprint": "项目成本包括预防不符合要求评价产品或服务是都符合要求以及因未达到要求而发生的所有成本对于质量保证人员而言其职业生涯过程中往往处于因不产生效益而尴尬的境地从质量成本角度来看其原因是因为质量保证工作发生的成本属于◻",
    "reason": "质量保证工作 = 评定质量 → 评价成本（一致性成本）。",
    "source": "教材推理",
-   "question_id": 651294
+   "question_id": 651294,
+   "upstream_answer": "D",
+   "upstream_letter": "D",
+   "anchor": "项目成本包括预防不符合要求"
   },
-  "2018年上半年|34": {
+  "2018年上半年|32": {
    "answer": "D",
+   "answer_text": "适用于用户需求不明确",
+   "fingerprint": "◻不是v模型的特点",
    "reason": "V 模型四特点：开发测试同等重要 / 每开发阶段对应测试级别 / 测试是开发生命周期阶段 / 适用于需求明确且变更不频繁。D「适用于需求不明确」不是特点。信管网给 B 与其解析矛盾。",
    "source": "教材推理",
-   "question_id": 16626
+   "question_id": 16626,
+   "upstream_answer": "D",
+   "upstream_letter": "D",
+   "anchor": "不是 V 模型的特点"
   },
-  "2018年上半年|40": {
+  "2018年上半年|29": {
    "answer": "C",
+   "answer_text": "确认项目范围是否覆盖",
+   "fingerprint": "◻属于控制范围的活动",
    "reason": "控制范围 = 监督范围状态 + 管理范围基准变更；A 属确认范围、B 不符变更流程、D 属质量控制。信管网给 B 而其解析明写「B 首先这句话就不对」。",
    "source": "教材推理",
-   "question_id": 651595
+   "question_id": 651595,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "属于控制范围的活动"
   },
-  "2018年上半年|44": {
+  "2018年上半年|33": {
    "answer": "B",
-   "reason": "管理干系人由项目经理负责；D（影响能力启动阶段最大）与教材一致。",
+   "answer_text": "干系人管理工作应由该项目成员分工负责",
+   "fingerprint": "a公司承接了某银行网上银行系统的建设项目包括应用软件开发软硬件集成适配系统运维等多项工作内容针对该项目不正确的是◻",
+   "reason": "V 模型四特点：开发测试同等重要 / 每开发阶段对应测试级别 / 测试是开发生命周期阶段 / 适用于需求明确且变更不频繁。D「适用于需求不明确」不是特点。信管网给 B 与其解析矛盾。",
    "source": "教材推理",
-   "question_id": 660568
+   "question_id": null,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "网上银行系统的建设项目",
+   "fingerprint_source": "itpm 2018年上半年 no=33"
   },
-  "2018年下半年|71": {
+  "2018年下半年|42": {
    "answer": "C",
+   "answer_text": "400",
+   "fingerprint": "工程师小张需要完成图中所有区域的巡检工作图中圆圈代表巡检地点两点之间的链接为可行的交通路径连接线为可行的交通路径连接线上所标识的数字为两点之间所需的交通费用◻从地点1开始完成巡检不需要按数字顺序也无需返回起点所需的最少交通费为◻元",
    "reason": "教材解析：最少路径 8-7-5-6-4-3-2-1，总费用 400。",
    "source": "多源一致",
-   "question_id": 651509
+   "question_id": null,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "巡检工作",
+   "fingerprint_source": "itpm 2018年下半年 no=42"
   },
-  "2019年下半年|28": {
+  "2019年下半年|21": {
    "answer": "D",
+   "answer_text": "企业战略是针对企业当前经营状况",
+   "fingerprint": "关于项目和企业战略不正确的是◻",
    "reason": "企业战略是面向未来的长远策略，「针对当前经营状况」不成立 → D 不正确。",
    "source": "教材推理",
-   "question_id": 16470
+   "question_id": 16470,
+   "upstream_answer": "D",
+   "upstream_letter": "D",
+   "anchor": "关于项目和企业战略"
   },
-  "2019年下半年|42": {
+  "2019年下半年|36": {
    "answer": "B",
+   "answer_text": "不包括预计的债务",
+   "fingerprint": "关于成本管理的描述不正确的是◻",
    "reason": "成本基准包含预计的支出**和**预计的债务（义务），B 的「不包括债务」错。",
    "source": "教材推理",
-   "question_id": 16491
+   "question_id": 16491,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "关于成本管理的描述"
   },
-  "2019年下半年|70": {
+  "2019年下半年|49": {
    "answer": "B",
+   "answer_text": "强制访问控制方式（MAC）",
+   "fingerprint": "◻在军事和安全部门中应用最多",
    "reason": "MAC 强制访问控制带安全标签分级，在军事/安全部门应用最多。",
    "source": "教材推理",
-   "question_id": 16498
+   "question_id": 16498,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "在军事和安全部门中应用最多"
   },
   "2020年下半年|11": {
    "answer": "C",
+   "answer_text": "过程集成",
+   "fingerprint": "企业应用集成中◻超越了数据和系统由一系列基于标准的统一数据格式的工作流组成",
    "reason": "业务流程集成 = 过程集成，「超越了数据和系统，由一系列基于标准的、统一数据格式的工作流组成」是教材原句。",
    "source": "教材推理",
-   "question_id": 16396
+   "question_id": 16396,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "超越了数据和系统"
   },
   "2020年下半年|18": {
    "answer": "C",
+   "answer_text": "E-R图",
+   "fingerprint": "◻不属于信息系统规划的工具",
    "reason": "规划工具 = PERT/甘特图、P/O 矩阵、R/D 矩阵、IPO 图、C/U 矩阵；E-R 图是数据库概念设计工具。",
    "source": "教材推理",
-   "question_id": 16403
+   "question_id": 16403,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "不属于信息系统规划的工具"
   },
   "2020年下半年|19": {
    "answer": "D",
+   "answer_text": "盲文出版",
+   "fingerprint": "依据中华人民共和国著作权法关于著作权的描述不正确的是◻",
    "reason": "著作权法第十二条：已发表作品改成盲文出版可不经许可、不付报酬 → D「须经许可」不正确。",
    "source": "教材推理",
-   "question_id": 16404
+   "question_id": 16404,
+   "upstream_answer": "D",
+   "upstream_letter": "D",
+   "anchor": "关于著作权的描述"
   },
   "2020年下半年|44": {
    "answer": "B",
+   "answer_text": "重点管理",
+   "fingerprint": "根据干系人管理的权力/利益方格对于项目建设方主管领导应该◻",
    "reason": "高权力 + 高利益 → 「重点管理」（教材：客户和项目经理的主管领导即此类）。",
    "source": "教材推理",
-   "question_id": 16429
+   "question_id": 16429,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "权力／利益方格"
   },
   "2020年下半年|53": {
    "answer": "C",
+   "answer_text": "变更初审",
+   "fingerprint": "◻的目的是确认变更的必要性确保变更是有价值的",
    "reason": "变更初审目的 = 「对变更提出方施加影响，确认变更的必要性，确保变更是有价值的」。",
    "source": "教材推理",
-   "question_id": 16438
+   "question_id": 16438,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "确认变更的必要性"
   },
   "2020年下半年|10": {
    "answer": "D",
+   "answer_text": "定位和修改错误",
+   "fingerprint": "关于软件测试的描述不正确的是◻",
    "reason": "软件测试的内容是验证和确认；「定位和修改错误」是软件调试 → D 不正确。",
    "source": "教材推理",
-   "question_id": 16395
+   "question_id": 16395,
+   "upstream_answer": "D",
+   "upstream_letter": "D",
+   "anchor": "关于软件测试的描述"
   },
   "2021年上半年|16": {
    "answer": "B",
+   "answer_text": "非等效采用",
+   "fingerprint": "gb/t114572006软件工程术语中只引用了is0/iec1550491998信息技术软件过程评估第9部分词汇中的部分术语和定义则该国标gb/t114572006软件工程术语◻",
    "reason": "「只引用了国际标准中的部分术语和定义」→ 非等效采用（NEQ）。",
    "source": "教材推理",
-   "question_id": 16349
+   "question_id": 16349,
+   "upstream_answer": "A",
+   "upstream_letter": "B",
+   "anchor": "只引用了 IS0/IEC 15504-9"
   },
   "2021年上半年|24": {
    "answer": "B",
+   "answer_text": "范围管理计划",
+   "fingerprint": "项目小组正在对项目需求变化数量变化频率以及变化方式等进行评估该工作属于◻的管理范畴",
    "reason": "范围管理计划包含「项目范围预期稳定性评估（变化数量/频率/方式）」。",
    "source": "教材推理",
-   "question_id": 16357
+   "question_id": 16357,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "需求变化数量、变化频率"
   },
   "2021年上半年|41": {
    "answer": "D",
+   "answer_text": "执行效率",
+   "fingerprint": "关于软件测试管理的描述不正确的是◻",
    "reason": "执行效率属于测试效率指标，缺陷发现率才是质量指标 → D 不正确。",
    "source": "教材推理",
-   "question_id": 16374
+   "question_id": 16374,
+   "upstream_answer": "A",
+   "upstream_letter": "D",
+   "anchor": "关于软件测试管理的描述"
   },
   "2021年下半年|32": {
    "answer": "C",
+   "answer_text": "S-S",
+   "fingerprint": "某个程序的两个模块模块a实现设备的运行功能模块b实现设备运行过程中实时监控设备状态数据的功能则项目计划网络图中模块a和模块b的依赖关系可表示为型",
    "reason": "模块 A 开始运行、模块 B 随之开始监控 → 开始-开始（S-S）。awesome md 解析明写「为开始-开始(S-S)关系」。",
    "source": "多源一致",
-   "question_id": 16318
+   "question_id": 16318,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "则项目计划网络图中"
   },
-  "2021年下半年|71": {
+  "2021年下半年|43": {
    "answer": "A",
+   "answer_text": "①②③",
+   "fingerprint": "安全审计的手段主要包括◻1识别网络各种违规操作2对信息内容和业务流程进行审计防止信息非法泄露3响应并阻断网络攻击行为4对系统运行情况进行日常维护",
    "reason": "安全审计两方面内容 = ①识别违规操作与攻击行为并响应阻断 ②对信息内容与业务流程审计防泄露；④日常维护不属安全审计。",
    "source": "教材推理",
-   "question_id": 660597
+   "question_id": 660597,
+   "upstream_answer": "A",
+   "upstream_letter": "A",
+   "anchor": "安全审计的手段主要包括"
   },
-  "2021年下半年|48": {
+  "2021年下半年|45": {
    "answer": "B",
-   "reason": "投资收益率 =（4.5×4 − 12 − 1.5×4）… 教材解析：[(4.9×4)/5]/12 ≈ 0.33 → B。awesome md合题答案 D、B 的第二空为 B（0.33）。",
+   "answer_text": "0.33",
+   "fingerprint": "某项目2016年投资额12万元2018年开始取得项目的净收益◻6万元/年20182021年每年还会产生其他成本包括人员工资管理成本制造成本等11万元/年增值税035万元/年营业税金及附加005万元/年则该项目的静态投资回收期为◻年截止到2021年底该项目的投资收益率是◻",
+   "reason": "投资收益率 =（4.5×4 − 12 − 1.5×4）… 教材解析：[(4.9×4)/5]/12 ≈ 0.33 → B。awesome md 合题答案 D、B 的第二空为 B（0.33）。",
    "source": "多源一致",
-   "question_id": 660745
+   "question_id": null,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "投资额12万元"
   },
-  "2021年下半年|50": {
+  "2021年下半年|47": {
    "answer": "A",
+   "answer_text": "甲",
+   "fingerprint": "已知某公司生产ab两种产品其中生产1件a产品需要1个单位的甲资源3个单位的丙资源生产1件b产品需要2个单位的乙资源和2个单位的丙资源已知现有甲乙丙三种资源4个单位12个单位和18个单位通过市场预测可知a产品的单位市场利润为2元b产品的单位市场利洞为5元该公司获得最大的市场利润应生产a产品◻件此时◻资源仍有剩余",
    "reason": "最优解 (X=2, Y=6)：甲资源剩 4-2=2，乙剩 12-2×6=0，丙剩 18-3×2-2×6=0 → 仍有剩余的是甲 → A。awesome md 与信管网一致。",
    "source": "多源一致",
-   "question_id": 16943
+   "question_id": 16943,
+   "upstream_answer": "A",
+   "upstream_letter": "A",
+   "anchor": "生产AB两种产品"
   },
-  "2022年上半年|18": {
+  "2022年上半年|15": {
    "answer": "B",
+   "answer_text": "以技术的变革为导向",
+   "fingerprint": "关于系统规划不正确的是◻",
    "reason": "系统规划以组织战略目标为依据、以用户需求为基础，而非「以技术的变革为导向」→ B 不正确。",
    "source": "教材推理",
-   "question_id": 16222
+   "question_id": 16222,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "关于系统规划"
   },
-  "2022年上半年|30": {
+  "2022年上半年|27": {
    "answer": "C",
+   "answer_text": "迭代开发",
+   "fingerprint": "某公司承担了一个新项目为一家小型制造企业开发协同工作系统该制造企业之前没有使用过协同工作系统业务比较复杂需求会持续变更作为项目经理应通过◻来确保项目顺利完成",
    "reason": "需求持续变更且业务复杂 → 采用迭代开发及时调整功能。",
    "source": "教材推理",
-   "question_id": 16234
+   "question_id": 16234,
+   "upstream_answer": "D",
+   "upstream_letter": "C",
+   "anchor": "需求会持续变更"
   },
   "2022年下半年|22": {
    "answer": "B",
+   "answer_text": "审查可行性研究的可靠性",
+   "fingerprint": "关于项目论证项目评估目的和作用的描述不正确的是◻",
    "reason": "「审查可行性研究的可靠性/真实性/客观性」是**项目评估**的作用，不是项目论证 → B 不正确。",
    "source": "教材推理",
-   "question_id": 16155
+   "question_id": 16155,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "关于项目论证、项目评估"
   },
   "2022年下半年|59": {
    "answer": "B",
+   "answer_text": "依赖关系",
+   "fingerprint": "关于项目组合管理的描述不正确的是◻",
    "reason": "项目组合中的部件一般不相互依赖；B 表述错误 → B 不正确。",
    "source": "教材推理",
-   "question_id": 16192
+   "question_id": 16192,
+   "upstream_answer": "B",
+   "upstream_letter": "B",
+   "anchor": "关于项目组合管理的描述"
   },
   "2023年上半年|9": {
    "answer": "C",
+   "answer_text": "迪米特",
+   "fingerprint": "在常用的ood原则中◻原则是一个对象应当对其他对象有尽可能少的了解该原则与结构优化方法的◻原则是一致的",
    "reason": "「对象对其他对象尽可能少了解」= 迪米特原则（最少知识法则），对应结构化方法低耦合。",
    "source": "教材推理",
-   "question_id": 16068
+   "question_id": 16068,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "在常用的OOD原则中"
   },
-  "2023年上半年|48": {
+  "2023年上半年|44": {
    "answer": "A",
-   "reason": "规划沟通管理「应根据需要在整个项目期间定期开展」→ A 正确；B 属监督沟通、C 措辞错、D 输入不含范围管理计划。",
-   "source": "教材推理",
-   "question_id": 16103
-  },
-  "2023年上半年|58": {
-   "answer": "B",
+   "answer_text": "定期开展",
+   "fingerprint": "关于规划沟通的描述正确的是◻",
    "reason": "「授权管理职责并引导积极参与」= 领导型；信管网原卷答案 C（其选项 C = 干系人2），映射到本库选项顺序即 B。",
    "source": "多源一致",
-   "question_id": 16111
+   "question_id": 661220,
+   "upstream_answer": "A",
+   "upstream_letter": "A",
+   "anchor": "关于规划沟通的描述"
   },
-  "2023年上半年|73": {
+  "2023年上半年|52": {
+   "answer": "B",
+   "answer_text": "干系人2",
+   "fingerprint": "在以下干系人参与度矩阵中需要授权管理职责并引导其积极参与项目执行的干系人是◻",
+   "reason": "「授权管理职责并引导积极参与」= 领导型；信管网原卷答案 C（其选项 C = 干系人2），映射到本库选项顺序即 B。",
+   "source": "多源一致",
+   "question_id": 16111,
+   "upstream_answer": "C",
+   "upstream_letter": "B",
+   "anchor": "干系人参与度矩阵"
+  },
+  "2023年上半年|65": {
    "answer": "C",
+   "answer_text": "相关性系数为 0.8",
+   "fingerprint": "关于量化项目管理的描述不正确的是◻",
    "reason": "两个因子相关系数 0.8 属强相关，同时纳入会引发多重共线 → C 不正确。",
    "source": "教材推理",
-   "question_id": 651665
+   "question_id": null,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "关于量化项目管理的描述",
+   "fingerprint_source": "itpm 2023年上半年 no=65"
   },
   "2024年上半年 第2批次|1": {
    "answer": "D",
+   "answer_text": "无法进行重建和升级",
+   "fingerprint": "关于信息系统生命周期的描述不正确的是◻",
    "reason": "定制化开发后仍可重建/升级，「无法重建和升级」不正确 → D。",
    "source": "教材推理",
-   "question_id": 13359
+   "question_id": 13359,
+   "upstream_answer": "D",
+   "upstream_letter": "D",
+   "anchor": "关于信息系统生命周期的描述"
   },
   "2024年上半年 第2批次|34": {
    "answer": "C",
+   "answer_text": "杜绝报废和浪费",
+   "fingerprint": "在项目工作绩效域管理实物资源的主要目标不包括◻",
    "reason": "教程原文是「最小化报废和浪费」，「杜绝」措辞绝对 → C 不包括。",
    "source": "教材推理",
-   "question_id": 15163
+   "question_id": 15163,
+   "upstream_answer": "C",
+   "upstream_letter": "C",
+   "anchor": "管理实物资源的主要目标"
   },
-  "2025年上半年 第2批次|3": {
+  "2025年上半年 第2批次|39": {
    "answer": "A",
+   "answer_text": "超越训练数据",
+   "fingerprint": "关于大语言模型的描述不正确的是◻",
    "reason": "大模型生成内容不能超越训练数据覆盖的知识领域 → A 不正确。",
    "source": "教材推理",
-   "question_id": 15864
+   "question_id": 15864,
+   "upstream_answer": "A",
+   "upstream_letter": "A",
+   "anchor": "关于大语言模型的描述"
   }
  }
 }

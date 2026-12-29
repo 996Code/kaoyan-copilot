@@ -1,0 +1,250 @@
+{
+ "schema": 1,
+ "note": "高项综合知识真题卷的「补缺题」—— 原卷题号 + 四选项 + 答案，每题带 source 出处（本地数据源的文件与行号）。由 scripts/rebuild_gaoxiang_objective_papers.py 的 _load_supplements() 装载，题号权重最高（NO_WEIGHT['supplement']=4）。",
+ "supplements": {
+  "2016年上半年": [
+   {
+    "no": 46,
+    "stem": "下列选项中，（）属于项目团队建设的方法。\n①拓展训练②培训③项目绩效评估④心理偏好指示器⑤问题日志⑥同地办公（集中）⑦认可和奖励",
+    "options": {
+     "A": "①②③⑦",
+     "B": "②③⑤⑥",
+     "C": "①④⑤⑦",
+     "D": "①②④⑦"
+    },
+    "answer": "D",
+    "analysis": "此题考察的是团队建设的方法，必须掌握，高频考点",
+    "source": "data/raw/mineru/2016a/full.md:649"
+   },
+   {
+    "no": 48,
+    "stem": "依据 GB/T8566-2007《信息技术软件生存周期过程》中有关配置管理的规定，（）是配置控制的任务。\n①建立基线的文档②批准或否决变更请求③审核跟踪变更\n④确定和保证软件项针对其需求的功能完备性、物理完整性分析和评价变更\n⑤分析和评估变更⑥编制配置管理计划\n⑦实现、验证和发布已修改的软件项",
+    "options": {
+     "A": "②③⑤⑦",
+     "B": "①③⑤⑥",
+     "C": "①③⑤⑦",
+     "D": "②④⑥⑦"
+    },
+    "answer": "A",
+    "analysis": "此题考察的是配置控制的任务，考的不多，尽量掌握\n参见 GB/T8566 - 2007《信息技术软件生存周期过程》标准 6.2.3 节\n如果没有有看过此标准，大家以通过这个思路来做题：首先明确配置控制其实主要内容就是变更控制，所以②③⑤是变更控制的内容，可以锁定答案A。\n6.2.3 配置控制\n此项活动包括下述任务：\n6.2.3.1 应标识和记录变更请求；分析和评价变更；批准或否决请求；实现、验证和发布已修改的软件项。在每次修改时应保存审核追踪、并可以追踪修改的原因和修改的授权。对处理安全性或安全保密性功能的受控软件项的所有访问均应进行控制和审核。\n## 【点评】考的不多，尽量掌握",
+    "source": "data/raw/mineru/2016a/full.md:679"
+   },
+   {
+    "no": 51,
+    "stem": "在项目配置项中有基线配置项和非基线配置项，（）一般属于非基线配置项。",
+    "options": {
+     "A": "详细设计",
+     "B": "概要设计",
+     "C": "进度计划",
+     "D": "源代码"
+    },
+    "answer": "C",
+    "analysis": "此题考察的是非基线配置项，必须掌握，高频考点进度计划属于项目管理计划，也可以是配置项。但题目问的是基线配置项，相比较而言，详细设计、概要设计和源代码的成果是一定要进入基线配置项的，因为这些是软件开发的产品过程成果，必须纳入基线严格管理。进度计划则不一定需要纳入基线，在软件研发的实际中，进度计划一般不会纳入基线来管理，没必要。",
+    "source": "data/raw/mineru/2016a/full.md:725（OCR 源里答案字母被读成 G（【答茶】G）；mineru 解析正文明确「进度计划一般不会纳入基线」→ C）"
+   }
+  ],
+  "2016年下半年": [
+   {
+    "no": 11,
+    "stem": "软件维护工作包括多种类型，其中（）的目的是检测并更正软件产品中的潜在错误，防止它们成为实际错误。",
+    "options": {
+     "A": "更正性维护",
+     "B": "适应性维护",
+     "C": "完善性维护",
+     "D": "预防性维护"
+    },
+    "answer": "D",
+    "analysis": "此题考察的是中间件，必须掌握，高频考点检测潜在错误、防止成为实际错误是预防性维护。",
+    "source": "data/raw/mineru/2016b/full.md:145"
+   },
+   {
+    "no": 27,
+    "stem": "在面向向象系统中，（）关系表示一个较大的“整体”类包含一个或多个“部分”类。",
+    "options": {
+     "A": "概化",
+     "B": "合成",
+     "C": "泛化",
+     "D": "聚合"
+    },
+    "answer": "D",
+    "analysis": "此题考察的是面向对象，必须掌握，高频考点\n聚合关系：聚合是关联关系的一种特例，它体现的是整体与部分、拥有的关系，此时整体与部分之间是可分离的，他们可以具有各自的生命周期，部分可以属于多个整体对象，也可以为多个整体对象共享；比如计算机与 CPU、公司与员工的关系等",
+    "source": "data/raw/mineru/2016b/full.md:343"
+   },
+   {
+    "no": 49,
+    "stem": "（）冲突管理方法是指综合多方面的观点和意见, 得到一个多数人能够接受的解决方案。",
+    "options": {
+     "A": "强制",
+     "B": "妥协",
+     "C": "合作",
+     "D": "回避"
+    },
+    "answer": "C",
+    "analysis": "此题考察的是冲突管理，必须掌握，高频考点\n合作，亦即问题解决。冲突管理：\n缓和/包容：包容问题，强调一致而非差异（问题可能还在）。比如为了使软件产品及时推向市场，可容忍产品还存在一些暂时来不及优化但可正常使用的功能，留待后续版本优化。\n妥协/调解：双方各让一步，寻找在一定程度上都还算满意的方案。讲价还价，出 100 元，还价 50 元，最后 75 元成交（双方妥协，问题可能解决或部分解决）。\n强迫/命令：强制执行。是一方赢一方输的方案，争议不下且紧急需解决时通常用强制；",
+    "source": "data/raw/mineru/2016b/full.md:663（mineru 解析正文首句即「合作，亦即问题解决」；OCR 源答案标记为【答茶】C）"
+   },
+   {
+    "no": 56,
+    "stem": "项目经理负责对项目进行成本估算。下述表格是依据某项目分解的成本估算表，该项目总成本估算是（）万元。\n\n表 1: 研发阶段成本估算表\n\n<table><tr><td>研发阶段</td><td>需求调研</td><td>需求分析</td><td>项目策划</td><td>概要设计</td><td>详细设计</td><td>编码</td><td>系统测试</td><td>其他</td><td>合计</td></tr><tr><td>占研发比例</td><td>3%</td><td>4%</td><td>5%</td><td>5%</td><td>10%</td><td>15%</td><td>13%</td><td>9%</td><td>100%</td></tr><tr><td>阶段工作量(万元)</td><td>7</td><td>9</td><td>11</td><td>11</td><td>22</td><td>112</td><td>28</td><td>20</td><td>220</td></tr></table>\n\n表 2: 项目成本估算表\n\n<table><tr><td>项目</td><td>研发阶段</td><td>项目管理</td><td>质量保证</td><td>配置管理</td><td>其他</td><td>合计</td></tr><tr><td>占项目比例</td><td>84%</td><td>7%</td><td>4%</td><td>3%</td><td>2%</td><td>100%</td></tr><tr><td>工作量(万元)</td><td>220</td><td></td><td></td><td></td><td></td><td></td></tr></table>",
+    "options": {
+     "A": "184",
+     "B": "219",
+     "C": "262",
+     "D": "297"
+    },
+    "answer": "C",
+    "analysis": "此题考察的是成本估算，必须掌握，高频考点\n纯粹计算题，主要看表2项目成本估算表就可以，研发阶段220万元占项目比例84%，所以项目总成本=220/84%=261.90，约等于262万元。",
+    "source": "data/raw/mineru/2016b/full.md:743"
+   },
+   {
+    "no": 66,
+    "stem": "下图中从 A 到 E 的最短路线是（ ），最长度是（不作答）。",
+    "options": {
+     "A": "A——B1——C1——D2——E",
+     "B": "A——B2——C1——D1——E",
+     "C": "A——B3——C2——D2——E",
+     "D": "A——B2——C2——D3——E"
+    },
+    "answer": "B",
+    "analysis": "此题考察的是运筹学中最长和最短路径的问题，必须掌握，高频考点\n最短路线用逆推方法, 每次逆推时取节点上的最小值往前推, 可以同时找出及算出长度。逆推过程及数值参见下图 (紫色为选中最小逆推值), 得出路径为: A—B2—C1—D1—E, 长度为 80。",
+    "source": "data/raw/mineru/2016b/full.md:865（合题 66~67，原文答案 BB → 第一个空 B）"
+   },
+   {
+    "no": 67,
+    "stem": "下图中从 A 到 E 的最短路线是（不作答），最长度是（ ）。",
+    "options": {
+     "A": "70",
+     "B": "80",
+     "C": "90",
+     "D": "100"
+    },
+    "answer": "B",
+    "analysis": "此题考察的是运筹学中最长和最短路径的问题，必须掌握，高频考点\n最短路线用逆推方法, 每次逆推时取节点上的最小值往前推, 可以同时找出及算出长度。逆推过程及数值参见下图 (紫色为选中最小逆推值), 得出路径为: A—B2—C1—D1—E, 长度为 80。",
+    "source": "data/raw/mineru/2016b/full.md:865（合题 66~67，原文答案 BB → 第二个空 B）"
+   },
+   {
+    "no": 70,
+    "stem": "某项目中多个风险的发生概率和对成本、进度、绩效的影响如下表所示：\n\n<table><tr><td>风险</td><td>概率</td><td>成本</td><td>进度</td><td>绩效</td></tr><tr><td>A</td><td>0.1</td><td>6</td><td>8</td><td>0.5</td></tr><tr><td>B</td><td>0.9</td><td>2</td><td>1</td><td>8</td></tr><tr><td>C</td><td>0.3</td><td>2</td><td>8</td><td>1</td></tr><tr><td>D</td><td>0.5</td><td>4</td><td>4</td><td>8</td></tr><tr><td>E</td><td>0.3</td><td>2</td><td>6</td><td>1</td></tr></table>\n\n若实现成本目标为首要考虑的问题，项目团队应处理的最关键风险是（）。",
+    "options": {
+     "A": "A",
+     "B": "B",
+     "C": "C",
+     "D": "D"
+    },
+    "answer": "D",
+    "analysis": "此题考察的是运筹学概率问题，必须掌握，高频考点\n用成本的来计算影响值，取最大的即可，见下表。得D为2.0最大，为关键风险\n<table><tr><td>风险</td><td>概率</td><td>成本</td><td>影响值</td></tr><tr><td>A</td><td>0.1</td><td>6</td><td>0.6</td></tr><tr><td>B</td><td>0.9</td><td>2</td><td>1.8</td></tr><tr><td>C</td><td>0.3</td><td>2</td><td>0.6</td></tr><tr><td>D</td><td>0.5</td><td>4</td><td>2.0</td></tr><tr><td>E</td><td>0.3</td><td>2</td><td>0.6</td></tr></table>",
+    "source": "data/raw/mineru/2016b/full.md:918"
+   }
+  ],
+  "2017年上半年": [
+   {
+    "no": 13,
+    "stem": "过程质量是指过程满足明确和隐含需要的能力的特性之综合。根据 GB/T16250-2006 中的观点，在软件工程项目中，评估和改进一个过程是提高（）的一种手段，并据此称为提高（）的一种方法。",
+    "options": {
+     "A": "产品质量",
+     "B": "使用质量",
+     "C": "内部质量",
+     "D": "外部质量"
+    },
+    "answer": "A",
+    "analysis": "此题考察的是质量特性，必须掌握，高频考点\n\\- 这题很悲剧的，很多同学都表示头晕…知识点出技术标准。\n● 根据 GBT16260.1-2006 软件工程产品质量——5.1 质量途径：\n（标准中原话）过程质量（即在 GB/T8566-2001 中定义的任一生存周期过程的质量）有助于提高产品质量，而产品质量又有助于提高使用质量。因此，评估和改进一个过程是提高产品质量的一种手段，而评价和改进产品质量则是提高使用质量的方法之一。同样，评价使用质量可以为改进产品提供反馈，而评价产品则可以为改进过程提供反馈。所以答案分别是 A 和 B。",
+    "source": "data/raw/mineru/2017a/full.md:205（合题 13-14，原文答案 AB → 第一个空 A）"
+   },
+   {
+    "no": 14,
+    "stem": "过程质量是指过程满足明确和隐含需要的能力的特性之综合。根据 GB/T16250-2006 中的观点，在软件工程项目中，评估和改进一个过程是提高产品质量的一种手段，并据此称为提高（）的一种方法。",
+    "options": {
+     "A": "产品质量",
+     "B": "使用质量",
+     "C": "内部质量",
+     "D": "外部质量"
+    },
+    "answer": "B",
+    "analysis": "此题考察的是质量特性，必须掌握，高频考点\n\\- 这题很悲剧的，很多同学都表示头晕…知识点出技术标准。\n● 根据 GBT16260.1-2006 软件工程产品质量——5.1 质量途径：\n（标准中原话）过程质量（即在 GB/T8566-2001 中定义的任一生存周期过程的质量）有助于提高产品质量，而产品质量又有助于提高使用质量。因此，评估和改进一个过程是提高产品质量的一种手段，而评价和改进产品质量则是提高使用质量的方法之一。同样，评价使用质量可以为改进产品提供反馈，而评价产品则可以为改进过程提供反馈。所以答案分别是 A 和 B。",
+    "source": "data/raw/mineru/2017a/full.md:205（合题 13-14，原文答案 AB → 第二个空 B）"
+   }
+  ],
+  "2021年上半年": [
+   {
+    "no": 74,
+    "stem": "Project Risk Management processes consist of the following elements, except:（ ）",
+    "options": {
+     "A": "hide the risks",
+     "B": "identify the risks",
+     "C": "assess the risks",
+     "D": "determine the risks"
+    },
+    "answer": "A",
+    "analysis": "项目风险管理过程包括以下要素，但不包括：A 躲避风险 B 识别风险 C 评估风险 D 确定风险",
+    "source": "data/raw/awesome-ruankao/真题/信息系统项目管理师/2021年上半年/综合知识.md:574（第74题） + data/raw/ruankao/data/banks/itpm.json 的 2021年上半年 #51（题干乱码，中文解析佐证答案 A）"
+   }
+  ],
+  "2022年下半年": [
+   {
+    "no": 70,
+    "stem": "() is/are legally owned or controlled data resources that can be measured and bring economic and social value to the organization.",
+    "options": {
+     "A": "Data collection",
+     "B": "Data warehouse",
+     "C": "Data preservation",
+     "D": "Data assets"
+    },
+    "answer": "D",
+    "analysis": "（数据资产）是合法拥有或控制的数据资源，可以测量并为组织带来经济和社会价值。",
+    "source": "data/raw/xmb_itpm/ocr/2022b_am.txt:895（第71题）+ data/raw/mineru/2022b_am/full.md:655（答案 D=Data assets，见 scripts/fixtures/itpm.json 的 2022年下半年 #70 中文解析）"
+   },
+   {
+    "no": 71,
+    "stem": "（）can be described by the following characteristics: volume, variety, velocity, veracity and value.",
+    "options": {
+     "A": "Artificial intelligence",
+     "B": "Integrated circuit",
+     "C": "Parallel computing",
+     "D": "Big data"
+    },
+    "answer": "D",
+    "analysis": "（大数据）可以用以下特征来描述：体积、种类、速度、准确性和价值。",
+    "source": "data/raw/xmb_itpm/ocr/2022b_am.txt:904（第72题）+ data/raw/mineru/2022b_am/full.md:663（答案 D=Big data，见 scripts/fixtures/itpm.json 的 2022年下半年 #71 中文解析）"
+   },
+   {
+    "no": 72,
+    "stem": "Project () includes making choices about: resource allocation, balancing competing demands, examining any alternative approaches, tailoring the processes to meet the project objectives and managing the interdependencies among the Project Management Knowledge Areas.",
+    "options": {
+     "A": "schedule management",
+     "B": "scope management",
+     "C": "integration management",
+     "D": "resource management"
+    },
+    "answer": "C",
+    "analysis": "项目（集成管理）包括在以下方面做出选择：资源分配、平衡竞争需求、检查任何替代方法、定制流程以满足项目目标以及管理项目管理知识领域之间的相互依赖性。",
+    "source": "data/raw/xmb_itpm/ocr/2022b_am.txt:911（第73题）+ data/raw/mineru/2022b_am/full.md:671（答案 C=integration management，见 scripts/fixtures/itpm.json 的 2022年下半年 #72 中文解析）"
+   },
+   {
+    "no": 73,
+    "stem": "( ) refers to the management of the overall and long-term development direction, objectives, tasks and policies of an organization in a certain period, as well as the corresponding decisions on the organization's resource allocation, and the tracking, supervision and change of these decisions.",
+    "options": {
+     "A": "Quality management",
+     "B": "Communication management",
+     "C": "Risk management",
+     "D": "Strategy management"
+    },
+    "answer": "D",
+    "analysis": "（战略管理）是指对组织在一定时期内的总体和长期发展方向、目标、任务和政策的管理，以及对组织资源分配的相应决策，以及对这些决策的跟踪、监督和更改。",
+    "source": "data/raw/xmb_itpm/ocr/2022b_am.txt:920（第74题）+ data/raw/mineru/2022b_am/full.md:679（答案 D=Strategy management，见 scripts/fixtures/itpm.json 的 2022年下半年 #73 中文解析）"
+   },
+   {
+    "no": 74,
+    "stem": "Project management includes the processes required to identify the people, groups or organizations that could impact or be impacted by the project, to analyze their expectations and impact on the project, and to develop the appropriate management strategies for effectively engaging them in project decisions and execution.",
+    "options": {
+     "A": "supplier",
+     "B": "customer",
+     "C": "resource",
+     "D": "stakeholder"
+    },
+    "answer": "D",
+    "analysis": "项目（利益相关者）管理包括识别可能影响或受项目影响的人员、团体或组织、分析他们的期望和对项目的影响、制定适当的管理策略以有效地让他们参与项目决策和执行所需的过程。",
+    "source": "data/raw/xmb_itpm/ocr/2022b_am.txt:930（第75题，无题号行）+ data/raw/mineru/2022b_am/full.md:691（答案 D=stakeholder，见 scripts/fixtures/itpm.json 的 2022年下半年 #74 中文解析）"
+   }
+  ]
+ }
+}
