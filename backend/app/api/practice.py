@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import current_user
 from app.core.db import get_session
+from app.core.grading_objective import grade, is_objective, score_for
 from app.models import AnswerRecord, FavoriteQuestion, Module, Question, Subject
 from app.models.user import User
 
@@ -76,12 +77,14 @@ def questions(
             "group_material": None,
             "group_options": None,
             "group_image": None,
+            "group_gtype": None,
         }
         if q.group is not None:
             d["group_title"] = q.group.title
             d["group_material"] = q.group.material
             d["group_options"] = q.group.options
             d["group_image"] = q.group.material_image
+            d["group_gtype"] = (q.group.extra or {}).get("gtype")
         out.append(d)
     return out
 
@@ -98,12 +101,18 @@ def check(body: CheckIn, user: User = Depends(current_user), session: Session = 
         raise HTTPException(status_code=404, detail="题目不存在")
 
     correct = None
-    if q.qtype == "single_choice":
-        correct = (
-            body.answer is not None
-            and str(body.answer).strip().upper() == str(q.answer).strip().upper()
-        )
-        if body.answer is not None:
+    earned = 0.0
+    detail = ""
+    partial = False
+    correct_answer = None
+    if is_objective(q.qtype):
+        res = grade(q, body.answer)
+        correct = res.is_correct
+        _, earned = score_for(q, body.answer)
+        detail = res.detail
+        partial = res.partial
+        correct_answer = res.correct_answer
+        if body.answer is not None and str(body.answer).strip() != "":
             # FSRS 联动：答对推进记忆，答错建卡+Again（空答不算错）
             from app.core.srs import apply_question_answer
 
@@ -119,7 +128,7 @@ def check(body: CheckIn, user: User = Depends(current_user), session: Session = 
             question_id=q.id,
             answer=body.answer,
             is_correct=correct,
-            score=(float(q.score) if (correct and q.score is not None) else 0.0),
+            score=(earned if correct is not None else 0.0),
             source="practice",
         )
     )
@@ -127,9 +136,12 @@ def check(body: CheckIn, user: User = Depends(current_user), session: Session = 
 
     return {
         "correct": correct,  # None = 主观题无法自动判定
-        "correct_answer": q.answer if q.qtype == "single_choice" else None,
+        "correct_answer": correct_answer,
         "analysis": q.analysis,
         "structured": q.structured_analysis,
         "kps": [kp.name for kp in q.knowledge_points] if q.knowledge_points else [],
         "disputed": bool((q.raw or {}).get("answer_disputed")),
+        "score": earned,
+        "detail": detail,
+        "partial": partial,
     }

@@ -83,7 +83,7 @@ NORMALIZE = {
 
 def ensure_schema() -> None:
     """建缺失表 + 补列（全部幂等；create_all 只建缺的，不动已有表/数据）。"""
-    from app.models import FavoriteQuestion, PaperGenJob  # noqa: F401 确保新表注册
+    from app.models import FavoriteQuestion, PaperGenJob, StudyGoal  # noqa: F401 确保新表注册
 
     Base.metadata.create_all(engine)
     from sqlalchemy import text
@@ -103,6 +103,16 @@ def ensure_schema() -> None:
         ))
         conn.execute(text(
             "ALTER TABLE subjects ADD COLUMN IF NOT EXISTS track VARCHAR(16) NOT NULL DEFAULT 'kaoyan'"
+        ))
+        # 选做题（候选池）语义：高项案例 3 选 2 / 论文 N 选 1
+        conn.execute(text(
+            "ALTER TABLE paper_sections ADD COLUMN IF NOT EXISTS choose_count INTEGER"
+        ))
+        conn.execute(text(
+            "ALTER TABLE paper_sections ADD COLUMN IF NOT EXISTS choice_note TEXT"
+        ))
+        conn.execute(text(
+            "ALTER TABLE exam_records ADD COLUMN IF NOT EXISTS chosen_units JSONB"
         ))
 
 

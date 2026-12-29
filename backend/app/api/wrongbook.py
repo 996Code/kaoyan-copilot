@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import current_user
 from app.core.db import get_session
+from app.core.grading_objective import is_objective
 from app.models import AnswerRecord, Module, Question, Subject, WrongItem
 from app.models.question import question_knowledge_point
 from app.models.user import User
@@ -106,7 +107,7 @@ def list_wrong(
                     "qtype": q.qtype,
                     "stem": q.stem,
                     "options": q.options,
-                    "answer": q.answer if q.qtype == "single_choice" else None,
+                    "answer": q.answer if is_objective(q.qtype) else None,
                     "analysis": q.analysis,
                     "structured": q.structured_analysis,
                     "disputed": bool((q.raw or {}).get("answer_disputed")),
@@ -115,6 +116,7 @@ def list_wrong(
                     "group_material": q.group.material if q.group else None,
                     "group_options": q.group.options if q.group else None,
                     "group_image": q.group.material_image if q.group else None,
+                    "group_gtype": (q.group.extra or {}).get("gtype") if q.group else None,
                 },
                 "module": {"code": mod.code, "name": mod.name},
                 "wrong_count": item.wrong_count,

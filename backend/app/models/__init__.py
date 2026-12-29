@@ -1,6 +1,7 @@
 from app.models.base import Base
 from app.models.catalog import KnowledgePoint, Module, Subject
 from app.models.exam import AnswerRecord, ExamRecord
+from app.models.goal import StudyGoal
 from app.models.knowledge import KnowledgeCard
 from app.models.paper import Paper, PaperGenJob, PaperQuestion, PaperSection
 from app.models.question import Question, QuestionGroup, question_knowledge_point
@@ -33,4 +34,5 @@ __all__ = [
     "SystemSetting",
     "User",
     "KnowledgeCard",
+    "StudyGoal",
 ]

@@ -10,8 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import current_user
+from app.core.auto_grade import refresh_subjective_totals
 from app.core.db import get_session
 from app.core.grading import ctx_hash, grade_answer, rubric_for
+from app.core.grading_objective import is_objective
 from app.core.llm import chat_stream, llm_ready
 from app.core.settings_store import get_llm_config
 from app.models import AiCache, AnswerRecord, ExamRecord, Question
@@ -47,7 +49,9 @@ def _question_context(session: Session, q: Question, student_answer) -> str:
     if student_answer is not None and student_answer != "":
         parts.append(f"【学生答案】{student_answer}")
     if q.answer is not None:
-        parts.append(f"【正确答案】{q.answer if q.qtype == 'single_choice' else str(q.answer)[:800]}")
+        parts.append(
+            f"【正确答案】{q.answer if is_objective(q.qtype) else str(q.answer)[:800]}"
+        )
     if q.analysis:
         parts.append(f"【参考解析】\n{q.analysis[:1200]}")
     return "\n\n".join(parts)
@@ -157,5 +161,7 @@ async def grade(body: GradeIn, user: User = Depends(current_user), session: Sess
         result = await grade_answer(session, body.exam_id, q, answer_row, cfg)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"LLM 调用失败：{e}") from e
+    # 手动补批后重算本卷主观题得分/满分（否则报告页总分不更新）
+    refresh_subjective_totals(session, rec)
     session.commit()
     return {"result": result, "cached": cached}

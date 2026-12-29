@@ -13,6 +13,9 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.auth import current_user
 from app.core.db import get_session
+from app.core.grading_objective import is_objective
+from app.core.scores import round_score
+from app.core.tracks import exam_date_for, get_track, subject_goal
 from app.models import (
     AnswerRecord, ExamRecord, Module, Paper, Question, ReviewCard, Subject, Word,
 )
@@ -20,8 +23,26 @@ from app.models.user import User
 
 router = APIRouter(prefix="/api/plan", tags=["plan"])
 
-GOALS = {"gz199": 120.0, "en2": 55.0, "gaoxiang": 45.0}  # 国家线 / 高项及格线
-FULL = {"gz199": 200.0, "en2": 100.0, "gaoxiang": 75.0}
+# 目标分/满分统一来自考试域配置中心（app/core/tracks.py），新增考试域只改那里
+def _goals_for(code: str, user_id: int | None = None, session=None, track: str | None = None) -> tuple[float, float]:
+    """(目标分, 满分)。用户自定义过目标 → 用用户的；否则用域配置的默认目标。
+
+    **必须带 track**：study_goals 的唯一键是 (user_id, track, subject_code)，
+    不带 track 查询会跨考试域撞到别的域留下的目标行。
+    """
+    if session is not None and user_id is not None:
+        from app.models import StudyGoal
+
+        stmt = select(StudyGoal).where(
+            StudyGoal.user_id == user_id, StudyGoal.subject_code == code
+        )
+        if track:
+            stmt = stmt.where(StudyGoal.track == track)
+        row = session.scalar(stmt)
+        if row is not None:
+            goal, full = subject_goal(code)
+            return float(row.target_score), (full or 100.0)
+    return subject_goal(code)
 
 
 def _track_subject_codes(session, track: str | None = None) -> list[str]:
@@ -54,7 +75,7 @@ def _estimate_scores(session, user_id: int) -> dict[str, list[dict]]:
             if q is None:
                 continue
             score = float(r.score or 0)
-            if q.qtype == "single_choice":
+            if is_objective(q.qtype):
                 obj += score
             else:
                 sub_graded += score if r.score is not None else 0.0
@@ -63,45 +84,39 @@ def _estimate_scores(session, user_id: int) -> dict[str, list[dict]]:
         est = obj + sub_graded
         by_sub.setdefault(sub_code, []).append({
             "exam_id": rec.id, "year": year,
-            "objective": round(obj, 1), "subjective": round(sub_graded, 1),
-            "estimate": round(est, 1),
+            "objective": round_score(obj), "subjective": round_score(sub_graded),
+            "estimate": round_score(est),
             "date": rec.submitted_at.strftime("%m-%d") if rec.submitted_at else None,
         })
     return by_sub
 
 
 def _forecast(series: list[float], days_left: int, goal: float, full: float):
-    """线性趋势外推 + 正态达标概率。样本不足时给保守估计。"""
-    n = len(series)
-    if n == 0:
-        return None
-    mean = sum(series) / n
-    if n >= 3 and days_left > 0:
-        # 最小二乘斜率（按次序）
-        xs = list(range(n))
-        mx = sum(xs) / n
-        slope = sum((x - mx) * (y - mean) for x, y in zip(xs, series)) / sum((x - mx) ** 2 for x in xs)
-        pace = slope * min(days_left / 7.0, 6)  # 每次模考间隔近似一周，封顶 6 次增量
-        pred = mean + max(0, pace)
-    else:
-        pred = mean
-    pred = min(pred, full)
-    sigma = (sum((y - mean) ** 2 for y in series) / n) ** 0.5 if n >= 2 else full * 0.12
-    sigma = max(sigma, full * 0.05)
-    import math
+    """线性趋势外推 + 正态达标概率（实现已挪到 app/core/forecast.py，供目标分析共用）。"""
+    from app.core.forecast import forecast
 
-    z = (pred - goal) / sigma
-    prob = 0.5 * (1 + math.erf(z / math.sqrt(2)))
-    return {
-        "mean": round(mean, 1), "predicted": round(pred, 1), "goal": goal,
-        "gap": round(pred - goal, 1), "probability": round(prob * 100),
-    }
+    return forecast(series, days_left, goal, full)
 
 
 def _local_midnight_utc() -> datetime:
     now_local = datetime.now().astimezone()
     midnight_local = datetime.combine(now_local.date(), time.min, tzinfo=now_local.tzinfo)
     return midnight_local.astimezone(timezone.utc)
+
+
+def _exam_date(track: str | None) -> date | None:
+    """该域的考试日（按域配置取，别用全局的考研日期）。
+
+    没有登记考试日的域 → 返回 None（倒计时/日历相关的地方要能显示「未配置」，
+    而不是默默显示别的域的日期）。
+    """
+    iso = exam_date_for(track)
+    if not iso:
+        return None
+    try:
+        return date.fromisoformat(iso)
+    except ValueError:
+        return None
 
 
 @router.get("/today")
@@ -111,21 +126,23 @@ def today(
     session: Session = Depends(get_session),
 ):
     now = datetime.now(timezone.utc)
-    exam_date = date.fromisoformat(settings.exam_date)
-    days_left = (exam_date - datetime.now().astimezone().date()).days
+    exam_date = _exam_date(track)
+    days_left = (exam_date - datetime.now().astimezone().date()).days if exam_date else None
 
-    # --- 复习到期（错题卡按当前考试域过滤；单词卡是考研域专属） ---
+    # --- 复习到期（错题卡按当前考试域过滤；单词卡只在开启背单词的域有效） ---
     due = {"wrong_question": 0, "word": 0}
     from app.api.review import _wrong_track_filter
 
     wrong_filter = _wrong_track_filter(session, track)
+    # 单词卡属考研域专属：按 track 配置的 vocab 开关判定，不再硬编码域名
+    vocab_on = get_track(track).has("vocab")
     for ct in due:
         cstmt = select(ReviewCard.id).where(
             ReviewCard.user_id == user.id, ReviewCard.card_type == ct, ReviewCard.due <= now
         )
         if ct == "wrong_question" and wrong_filter is not None:
             cstmt = cstmt.where(ReviewCard.ref_id.in_(wrong_filter))
-        if track == "gaoxiang" and ct == "word":
+        if ct == "word" and not vocab_on:
             due[ct] = 0
         else:
             due[ct] = len(session.scalars(cstmt).all())
@@ -239,7 +256,7 @@ def today(
 
     return {
         "today": datetime.now().astimezone().strftime("%Y-%m-%d %A"),
-        "exam_date": settings.exam_date,
+        "exam_date": exam_date.isoformat() if exam_date else None,
         "days_left": days_left,
         "due": due,
         "total_cards": total_cards,
@@ -288,9 +305,9 @@ def calendar(track: str | None = None, user=Depends(current_user), session: Sess
     """40 天冲刺日历：考试日倒排的学习阶段 + 每日完成情况。"""
     from datetime import date as DateType, timedelta
 
-    exam_date = DateType.fromisoformat(settings.exam_date)
+    exam_date = _exam_date(track)
     today = datetime.now().astimezone().date()
-    days_left = (exam_date - today).days
+    days_left = (exam_date - today).days if exam_date else 0
 
     # 已学日期（有作答记录）
     studied_dates = set(
@@ -339,7 +356,7 @@ def calendar(track: str | None = None, user=Depends(current_user), session: Sess
             "phase": phase_name,
         })
 
-    return {"exam_date": settings.exam_date, "days_left": days_left, "days": days}
+    return {"exam_date": exam_date.isoformat() if exam_date else None, "days_left": days_left, "days": days}
 
 
 @router.get("/trends")
@@ -349,17 +366,22 @@ def trends(
     session: Session = Depends(get_session),
 ):
     """模考成绩趋势 + 过线概率（按科目）。"""
-    days_left = (date.fromisoformat(settings.exam_date) - datetime.now().astimezone().date()).days
+    exam_date = _exam_date(track)
+    days_left = (exam_date - datetime.now().astimezone().date()).days if exam_date else 0
     by_sub = _estimate_scores(session, user.id)
     out = {"days_left": days_left, "subjects": {}}
     for code in _track_subject_codes(session, track):
         series = by_sub.get(code) or []
         ests = [x["estimate"] for x in series]
+        goal, full = _goals_for(code, user.id, session, track)
+        # 排名制考试（公考）：分数线随岗位/报考比浮动，过线概率无意义 → 只给趋势
+        ranking = get_track(track).ranking_based if track else False
         out["subjects"][code] = {
             "exams": series,
             "count": len(series),
-            "forecast": _forecast(ests, days_left, GOALS[code], FULL[code]),
-            "goal": GOALS[code],
-            "full": FULL[code],
+            "forecast": None if ranking else _forecast(ests, days_left, goal, full),
+            "goal": goal,
+            "full": full,
+            "ranking_based": ranking,
         }
     return out

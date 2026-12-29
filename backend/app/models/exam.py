@@ -32,6 +32,8 @@ class ExamRecord(Base, TimestampMixin):
     grading_status: Mapped[str] = mapped_column(String(16), default="none")
     subjective_score: Mapped[Optional[float]] = mapped_column(Numeric(6, 1), nullable=True)
     subjective_total: Mapped[Optional[float]] = mapped_column(Numeric(6, 1), nullable=True)
+    # 选做题池的学生选择：{"<section_id>": ["g:1080", "q:123"]}（空 = 未选，按默认选法）
+    chosen_units: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
 
     paper: Mapped[Paper] = relationship()
     answers: Mapped[list["AnswerRecord"]] = relationship(back_populates="exam")

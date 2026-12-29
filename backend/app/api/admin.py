@@ -1,4 +1,7 @@
-"""系统管理（仅 admin）：用户管理、LLM 配置、系统统计。"""
+"""系统管理（仅 admin）：用户管理、LLM 配置、考试日期、系统统计。"""
+
+import re
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -8,7 +11,15 @@ from sqlalchemy.orm import Session
 from app.core.auth import hash_password, require_admin
 from app.core.db import get_session
 from app.core.llm import chat_complete, llm_ready
-from app.core.settings_store import LLM_KEYS, get_llm_config, mask_key, set_many
+from app.core.settings_store import (
+    EXAM_DATE_PREFIX,
+    LLM_KEYS,
+    get_exam_dates,
+    get_llm_config,
+    mask_key,
+    set_many,
+)
+from app.core.tracks import TRACKS, exam_date_for, invalidate_exam_date_cache
 from app.models import (
     AiCache, AnswerRecord, ExamRecord, Paper, Question, ReviewCard, ReviewLog, Subject,
     WrongItem,
@@ -151,6 +162,56 @@ async def test_llm(session: Session = Depends(get_session)):
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     return {"ok": True, "latency_ms": int((time.time() - t0) * 1000), "reply": (reply or "").strip()[:50]}
+
+
+# ---------- 考试日期（按域配置） ----------
+
+@router.get("/exam-dates")
+def get_exam_dates_admin(session: Session = Depends(get_session)):
+    """各考试域的考试日期。
+
+    - `configured`：后台显式配置过的（system_settings 里 `exam_date_<域key>`）
+    - `current`：实际生效的日期（后台配置 > 代码登记 > 全局默认）
+    """
+    configured = get_exam_dates(session)
+    items = []
+    for key, cfg in TRACKS.items():
+        items.append({
+            "key": key,
+            "name": cfg.name,
+            "short": cfg.short,
+            "configured": configured.get(key, ""),
+            "current": exam_date_for(key) or "",
+        })
+    return {"items": items}
+
+
+class ExamDateIn(BaseModel):
+    track: str
+    exam_date: str = Field("", max_length=10)
+
+
+@router.put("/exam-dates")
+def put_exam_dates(body: ExamDateIn, session: Session = Depends(get_session)):
+    """设置某个域的考试日期；传空串表示清除该域的后台配置（回落到代码默认值）。"""
+    key = (body.track or "").strip()
+    if key not in TRACKS:
+        raise HTTPException(status_code=400, detail=f"未知考试域：{key}")
+    raw = (body.exam_date or "").strip()
+    if raw:
+        # `date.fromisoformat` 在 3.11+ 接受 "20261219" 这类紧凑格式 → 会被原样入库，
+        # 前端拿到后按 ISO 解析会失败。这里只收 YYYY-MM-DD。
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw):
+            raise HTTPException(status_code=400, detail="日期格式须为 YYYY-MM-DD")
+        try:
+            date.fromisoformat(raw)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="日期格式须为 YYYY-MM-DD")
+    set_many(session, {f"{EXAM_DATE_PREFIX}{key}": raw})
+    session.commit()
+    # 考试日期有 30 秒进程内缓存 → 后台改完要立即生效（产品承诺「改动即生效」）
+    invalidate_exam_date_cache(key)
+    return get_exam_dates_admin(session)
 
 
 # ---------- 系统统计 ----------

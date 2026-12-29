@@ -40,6 +40,11 @@ class PaperSection(Base, TimestampMixin):
     suggested_minutes: Mapped[Optional[int]] = mapped_column(nullable=True)
     # 原卷分区答题说明
     instructions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # 选做语义：该分区是「候选题池里选 N 个」→ 选 N 个单元作答（高项案例 3 选 2 / 论文 N 选 1）。
+    # NULL = 全部必答（普通卷，不受影响）。
+    choose_count: Mapped[Optional[int]] = mapped_column(nullable=True)
+    # 选做说明（展示在答题页顶部，如「本卷从 3 个案例中选 2 个作答」）
+    choice_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     paper: Mapped["Paper"] = relationship(back_populates="sections")
     items: Mapped[list["PaperQuestion"]] = relationship(
