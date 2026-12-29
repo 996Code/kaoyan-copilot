@@ -496,15 +496,21 @@ onBeforeUnmount(() => {
         :title="`选择作答题目（${choiceSection?.name || ''}）`">
         <div v-if="choiceSection" class="choice-modal">
           <p class="choice-note">{{ choiceSection.choice_note }}</p>
-          <label v-for="u in choiceSection.units" :key="u.key" class="choice-row"
-            :class="{ picked: choicePicks.includes(u.key), disabled: !choicePicks.includes(u.key) && choicePickedCount >= choiceLimit }">
-            <n-checkbox :checked="choicePicks.includes(u.key)" @update:checked="togglePick(u.key)" />
+          <!-- 选做题候选：整行可点。
+               原先用 <label> 包着 naive-ui 的 checkbox（它渲染成 div，不是原生 input）
+               → 浏览器的 label→控件隐式关联不成立 → 点整行（标题/预览/分值）没反应，
+               只能点那个 16px 的小方框；软考案例/论文选做在手机上等于「选不动」。
+               现在整行是 button，checkbox 只作纯展示。 -->
+          <button v-for="u in choiceSection.units" :key="u.key" type="button" class="choice-row"
+            :class="{ picked: choicePicks.includes(u.key), disabled: !choicePicks.includes(u.key) && choicePickedCount >= choiceLimit }"
+            :aria-pressed="choicePicks.includes(u.key)" @click="togglePick(u.key)">
+            <n-checkbox :checked="choicePicks.includes(u.key)" :pointer-events="none" />
             <span class="cr-main">
               <span class="cr-title">{{ u.title }}</span>
               <span v-if="u.preview" class="cr-preview muted">{{ u.preview }}</span>
             </span>
             <span class="cr-score muted">{{ u.score }} 分 · {{ u.count }} 小问</span>
-          </label>
+          </button>
         </div>
         <template #footer>
           <div class="modal-actions">
@@ -546,8 +552,10 @@ onBeforeUnmount(() => {
 /* 候选选择弹窗 */
 .choice-modal { display: grid; gap: 8px; }
 .choice-note { margin: 0 0 4px; font-size: 13px; line-height: 1.7; color: var(--t2); }
-.choice-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px;
-  border: 1px solid var(--line); border-radius: var(--r-btn); cursor: pointer; transition: all .15s ease; }
+/* 整行是 <button>：需要显式重置按钮默认样式（按钮才有整行可点的语义） */
+.choice-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; width: 100%;
+  border: 1px solid var(--line); border-radius: var(--r-btn); cursor: pointer; transition: all .15s ease;
+  background: var(--card); text-align: left; font-family: inherit; color: inherit; }
 .choice-row:hover { border-color: var(--blue-line); }
 .choice-row.picked { border-color: var(--blue); background: var(--blue-bg); }
 .choice-row.disabled { opacity: .5; cursor: not-allowed; }

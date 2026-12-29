@@ -261,12 +261,22 @@ const duration = computed(() => {
   return h > 0 ? `${h}h${m % 60}m` : `${m}min`
 })
 
+/** 客观题是否「未作答」：多选题的作答是数组，空数组 [] 既不是 null 也不是 ''，
+ *  不特判就会把「一个都没选」算成已作答（后端同理 → 空选还会被记成错题）。 */
+function isUnanswered(r) {
+  if (!r) return true
+  const a = r.your_answer
+  if (a == null || a === '') return true
+  if (Array.isArray(a)) return a.length === 0
+  return false
+}
+
 const filtered = computed(() => {
   if (filter.value === 'all') return items.value
   return items.value.filter(({ q }) => {
     const r = results.value[String(q.id)]
     if (filter.value === 'wrong') return r && r.is_correct === false
-    if (filter.value === 'unanswered') return isObjective(q.qtype) && (!r || r.your_answer == null || r.your_answer === '')
+    if (filter.value === 'unanswered') return isObjective(q.qtype) && isUnanswered(r)
     if (filter.value === 'subjective') return isSubjective(q.qtype)
     return true
   })
@@ -276,7 +286,7 @@ const counts = computed(() => {
   const wrong = items.value.filter(({ q }) => results.value[String(q.id)]?.is_correct === false).length
   const unanswered = items.value.filter(({ q }) => {
     const r = results.value[String(q.id)]
-    return isObjective(q.qtype) && (!r || r.your_answer == null || r.your_answer === '')
+    return isObjective(q.qtype) && isUnanswered(r)
   }).length
   return { wrong, unanswered }
 })

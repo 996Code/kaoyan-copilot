@@ -1,17 +1,19 @@
 """考试域配置接口：前端据此裁剪功能与科目，不需要在前端硬编码域判断。"""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 
-from app.core.auth import current_user
 from app.core.tracks import CATEGORIES, all_tracks, get_track
-from app.models.user import User
 
 router = APIRouter(prefix="/api/tracks", tags=["tracks"])
 
 
 @router.get("")
-def list_tracks(user: User = Depends(current_user)):
-    """全部考试域配置（含各域科目与功能开关）。"""
+def list_tracks():
+    """全部考试域配置（含各域科目与功能开关）。
+
+    **公开接口**（不需登录）：登录页在选考试体系之前就要显示各域的考试日期
+    与科目，前端据此拉一次权威配置（本地镜像只是兜底）。
+    """
     tracks = [t.to_dict() for t in all_tracks()]
     return {
         "default": "kaoyan",
@@ -28,6 +30,5 @@ def list_tracks(user: User = Depends(current_user)):
 
 
 @router.get("/{key}")
-def one_track(key: str, user: User = Depends(current_user)):
-    t = get_track(key)
-    return t.to_dict()
+def one_track(key: str):
+    return get_track(key).to_dict()

@@ -14,6 +14,19 @@ from app.models.user import User
 router = APIRouter(prefix="/api/practice", tags=["practice"])
 
 
+def _is_answered(answer) -> bool:
+    """这次作答算不算「答了」。
+
+    多选题的作答是**数组**（["A","C"]）→ 空数组 [] 既不是 None 也不是 ""，
+    用字符串判空会把「一个都没选」当成作答 → 空选被记成错题 + 打进 FSRS。
+    """
+    if answer is None:
+        return False
+    if isinstance(answer, (list, tuple, set)):
+        return len(answer) > 0
+    return str(answer).strip() != ""
+
+
 @router.get("/questions")
 def questions(
     subject: str | None = None,
@@ -112,7 +125,7 @@ def check(body: CheckIn, user: User = Depends(current_user), session: Session = 
         detail = res.detail
         partial = res.partial
         correct_answer = res.correct_answer
-        if body.answer is not None and str(body.answer).strip() != "":
+        if _is_answered(body.answer):
             # FSRS 联动：答对推进记忆，答错建卡+Again（空答不算错）
             from app.core.srs import apply_question_answer
 

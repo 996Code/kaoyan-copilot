@@ -23,8 +23,27 @@
  */
 import { hasTexFlag, isInlineImageAt } from './inlineimg.js'
 
-/** 只放行站内素材路径与 data:（外部图不入库，也不留可见的 <img> 文本）。 */
-const ALLOWED = /^(\/paper-assets\/|data:image\/)/
+/**
+ * 只放行站内素材路径与 data:（外部图不入库，也不留可见的 <img> 文本）。
+ *
+ * **必须整体匹配 + 禁止引号/尖括号**：`/^(\/paper-assets\/|data:image\/)/` 这种
+ * 前缀匹配挡不住属性注入 —— markdown 图片语法 `![](url)` 的捕获组允许含 `"`，
+ * 于是 `![](data:image/png;base64,AAA"onerror=alert(1)//)` 会被原样塞进
+ * `<img src="…">` 里闭合属性 → 存储型 XSS（题面来自上游题库，最终走 v-html）。
+ * 所以这里要求：站内路径不许含引号/尖括号/空白；data: 必须是
+ * `data:image/(png|jpe?g|gif|webp);base64,<base64 字符集>`。
+ */
+const ALLOWED = /^(\/paper-assets\/[^\s"'<>]+|data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+)$/
+
+/** 属性级转义（回填进 HTML 时用；见 markdown.js） */
+export function escapeAttr(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
 
 const HTML_IMG = /<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>/gi
 const MD_IMG = /!\[[^\]]*\]\(([^)\s]+)\)/g

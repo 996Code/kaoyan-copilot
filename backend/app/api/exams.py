@@ -107,6 +107,19 @@ def _paper_question_ids(session: Session, paper_id: int) -> set[int]:
     )
 
 
+def _is_answered(your) -> bool:
+    """这次作答算不算「答了」。
+
+    多选题的作答是**数组**（["A","C"]）→ 空数组 [] 既不是 None 也不是 ""，
+    用字符串判空会把「一个都没选」当成作答 → 空选被记成错题 + 打进 FSRS。
+    """
+    if your is None:
+        return False
+    if isinstance(your, (list, tuple, set)):
+        return len(your) > 0
+    return str(your).strip() != ""
+
+
 def _save_answers(session: Session, rec: ExamRecord, answers: dict) -> None:
     """保存作答。**只接受属于本卷的题目**（跨域写脏数据的闸门）。"""
     allowed = _paper_question_ids(session, rec.paper_id)
@@ -358,7 +371,11 @@ async def submit(exam_id: int, body: AnswersIn, user: User = Depends(current_use
             correct = res.is_correct
             earned = round_score(float(q.score or 0) * res.score_ratio)
             # 未作答：判 0 分但不算「错」（不进错题本、不建 FSRS 卡）
-            if your is not None and str(your).strip() != "":
+            #
+            # **多选题的作答是数组**：空数组 [] 既不是 None 也不是 ''，
+            # 用 `str(your).strip() != ""` 判会把「一个都没选」当成作答 →
+            # 空选被记成错题 + 打进 FSRS（学生明明什么都没选）。
+            if _is_answered(your):
                 from app.core.srs import apply_question_answer
 
                 apply_question_answer(session, user.id, q.id, bool(correct), source="exam")

@@ -36,10 +36,12 @@ async def no_cache_html(request, call_next):
     return resp
 
 app.include_router(auth.router, prefix=APP_PREFIX)
+# 考试域配置：公开（登录页在登录前就要显示各域的科目与考试日期）
+app.include_router(tracks.router, prefix=APP_PREFIX)
 for r in (
     catalog.router, papers.router, exams.router, practice.router,
     wrongbook.router, ai.router, review.router, vocab.router, plan.router, admin.router,
-    knowledge.router, paper_gen.router, kp.router, favorites.router, tracks.router,
+    knowledge.router, paper_gen.router, kp.router, favorites.router,
     goals.router,
 ):
     app.include_router(r, prefix=APP_PREFIX, dependencies=[Depends(current_user)])

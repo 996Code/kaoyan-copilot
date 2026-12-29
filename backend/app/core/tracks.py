@@ -85,6 +85,10 @@ class TrackCfg:
             "ranking_based": self.ranking_based,
             "category": self.category,
             "features": {k: self.has(k) for k in FEATURES},
+            # 该域的考试日期（后台配置 > 代码登记 > 默认域的全局设置）。
+            # 前端顶栏/登录页的倒计时读这个值 —— 之前前端写死 2026-12-19，
+            # 管理员改了日期就出现「首页显示新天数、顶栏显示旧天数」两个数字打架。
+            "exam_date": exam_date_for(self.key),
             "subjects": [
                 {
                     "code": s.code,

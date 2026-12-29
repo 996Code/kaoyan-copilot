@@ -10,22 +10,30 @@ import ToastBinder from './components/ToastBinder.vue'
 import AppIcon from './components/AppIcon.vue'
 import Lightbox from './components/Lightbox.vue'
 import GoalSetupModal from './components/GoalSetupModal.vue'
-import { TRACKS, brandTitle, currentTrack, getTrack, setTrack, trackCfg } from './track.js'
+import { TRACKS, brandTitle, configVersion, currentTrack, getTrack, setTrack, trackCfg } from './track.js'
 import { buildThemeOverrides } from './theme.js'
 
 const route = useRoute()
 const router = useRouter()
 
-const EXAM_DATE = new Date('2026-12-19T09:00:00+08:00')
-const daysLeft = computed(() => {
-  const d = Math.ceil((EXAM_DATE - Date.now()) / 86400000)
-  return d > 0 ? d : 0
-})
-
 /** 当前考试体系（响应式单例，切体系后各视图自动跟随） */
 const track = computed(() => currentTrack.value)
+
+/**
+ * 距考试天数：**读服务端配置**（域配置 → 后台可改的考试日期），不再写死日期。
+ * 写死 2026-12-19 的后果：管理员改了考研考试日 → 首页 hero 显示新天数、
+ * 顶栏胶囊显示旧天数，同屏两个数字打架；别的域开启倒计时开关时更会显示考研的日期。
+ */
+const daysLeft = computed(() => {
+  void configVersion.value // 服务端配置覆盖后重算
+  const iso = trackCfg(track.value).exam_date
+  if (!iso) return 0
+  const d = Math.ceil((new Date(`${iso}T09:00:00+08:00`).getTime() - Date.now()) / 86400000)
+  return d > 0 ? d : 0
+})
 /** 功能开关（后端 tracks 配置的镜像）：新增考试域只改 track.js，不动各视图 */
 const caps = computed(() => {
+  void configVersion.value // 服务端配置覆盖后重算
   const cfg = trackCfg(track.value)
   return {
     vocab: !!cfg.features?.vocab,

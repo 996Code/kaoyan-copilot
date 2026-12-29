@@ -1,8 +1,13 @@
-/** 考试类别（track）与能力开关 —— 与后端 app/core/tracks.py 保持同一份语义。
+/**
+ * 考试类别（track）与能力开关 —— 与后端 app/core/tracks.py 保持同一份语义。
  *
  *  新增考试体系时：后端加一份 TrackCfg，前端只加一条 TRACKS 配置，
  *  各页面用 has(feature) 决定显示什么，不再写 if (track === 'xxx')。
- *  后端 /api/tracks 会下发权威配置，本文件的配置作为离线兜底。 */
+ *
+ *  **服务端配置优先**：本文件的配置是**离线兜底**，页面启动时会拉一次
+ *  /api/tracks 用后端权威配置覆盖（科目、目标分、考试日期、功能开关）。
+ *  之前只有本地镜像 → 管理员在后台改考试日期后前端不跟随，
+ *  出现「首页显示新天数、顶栏显示写死的旧天数」两个数字打架。 */
 
 import { ref, watch } from 'vue'
 
@@ -36,6 +41,8 @@ export const TRACKS = {
   kaoyan: {
     name: '考研冲刺', short: '考研', desc: '199 管综 + 英语二', category: 'postgrad',
     hero: '距 2027 考研初试',
+    // 考试日期：**兜底值**，服务端 /api/tracks 会用后台配置覆盖
+    exam_date: '2026-12-19',
     subjects: [
       { code: 'gz199', name: '199 管理类联考综合能力', short: '管综', goal: 120, full: 200 },
       { code: 'en2', name: '考研英语（二）', short: '英二', goal: 55, full: 100 },
@@ -163,6 +170,45 @@ if (typeof window !== 'undefined') {
 /** 当前考试域配置（永不返回 undefined） */
 export function trackCfg(track = getTrack()) {
   return TRACKS[track] || TRACKS.kaoyan
+}
+
+/** 配置版本号：服务端配置覆盖后递增，供 computed 依赖（倒计时、功能开关） */
+export const configVersion = ref(0)
+
+/**
+ * 拉一次 /api/tracks，用后端权威配置覆盖本地镜像。
+ *
+ * 只覆盖「后端有的字段」：exam_date / subjects / features / hero / desc /
+ * ranking_based / category；paperBlocks / papersNote 是纯前端的东西（卷名分块
+ * 与说明文案），后端没有 → 保留本地值。
+ * 拉不到（离线 / 未登录）就静默保留本地兜底，不影响使用。
+ */
+export async function loadTrackConfig() {
+  try {
+    const { api } = await import('./api.js')
+    const d = await api('/api/tracks')
+    for (const t of d.tracks || []) {
+      const local = TRACKS[t.key]
+      if (!local) continue
+      if (t.exam_date) local.exam_date = t.exam_date
+      if (t.hero) local.hero = t.hero
+      if (t.desc) local.desc = t.desc
+      if (typeof t.ranking_based === 'boolean') local.ranking_based = t.ranking_based
+      if (t.category) local.category = t.category
+      if (t.features) {
+        for (const [k, v] of Object.entries(t.features)) {
+          if (typeof v === 'boolean') local.features[k] = v
+        }
+      }
+      if (Array.isArray(t.subjects) && t.subjects.length) {
+        local.subjects = t.subjects.map((s) => ({ ...s }))
+      }
+    }
+    configVersion.value += 1
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** 当前域是否启用某功能 */

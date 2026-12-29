@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { NButton, NInput } from 'naive-ui'
 import { api, setToken } from '../api'
 import AppIcon from '../components/AppIcon.vue'
-import { CATEGORIES, TRACKS, getTrack, setTrack, tracksInCategory } from '../track.js'
+import { CATEGORIES, TRACKS, configVersion, getTrack, setTrack, tracksInCategory } from '../track.js'
 
 const username = ref('')
 const password = ref('')
@@ -25,10 +25,12 @@ const currentCat = computed(() =>
 )
 /* 考研域有大数字倒计时（40 天冲刺）；其余考试体系没有「冲刺天数」这回事 */
 const isKaoyan = computed(() => track.value === 'kaoyan')
-/* 考研初试倒计时（与 App.vue 同一日期口径） */
-const EXAM_DATE = new Date('2026-12-19T09:00:00+08:00')
+/* 倒计时读服务端配置的考试日期（与 App.vue 同一口径，不写死日期） */
 const daysLeft = computed(() => {
-  const d = Math.ceil((EXAM_DATE - Date.now()) / 86400000)
+  void configVersion.value
+  const iso = TRACKS[track.value]?.exam_date
+  if (!iso) return 0
+  const d = Math.ceil((new Date(`${iso}T09:00:00+08:00`).getTime() - Date.now()) / 86400000)
   return d > 0 ? d : 0
 })
 

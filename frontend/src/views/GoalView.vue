@@ -147,11 +147,13 @@ async function pickAnalysisSubject(code) {
   if (!(code in analysisCache.value)) await loadAnalysis(code)
 }
 
+/** 结论配色：精确匹配，不要用「以可达结尾」的正则 ——
+ *  「暂不可达」也以「可达」结尾 → 最差的结论被染成绿色成功。 */
 const verdictType = computed(() => {
-  const v = analysis.value?.verdict || ''
-  if (/可达$/.test(v)) return 'success'
-  if (/基本可达/.test(v)) return 'info'
-  if (/风险/.test(v)) return 'warning'
+  const v = (analysis.value?.verdict || '').trim()
+  if (v === '可达') return 'success'
+  if (v === '基本可达') return 'info'
+  if (v === '有风险') return 'warning'
   return 'error'
 })
 

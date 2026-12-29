@@ -3,7 +3,7 @@ import { markdownItTable } from 'markdown-it-table'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { markNoaskHtml, markAnswerableBlank } from './noask'
-import { extractImageSlots } from './imgslots'
+import { extractImageSlots, escapeAttr } from './imgslots'
 
 // 表格：资料分析的材料是一整张统计表（markdown 的 | 行），没有表格插件会被当成
 // 普通段落，竖线原样显示，材料完全读不懂。markdown-it-table 把它渲染成真表格。
@@ -12,13 +12,16 @@ const md = new MarkdownIt({ html: false, linkify: false, typographer: false }).u
 /**
  * SVG 安全提取：题目数据里的 <svg>...</svg>（管综几何图形）。
  * 仅放行 svg 标签（黑名单剔除 script/事件属性/外部引用），其余 HTML 依旧被 md 转义为文本。
+ *
+ * **href/xlink:href 只允许片段引用**（`#xxx`）：`href="javascript:..."` 能执行脚本，
+ * 而原黑名单只拦 `href="http`，漏掉 javascript: 与 data:。
  */
 function extractSvgs(text) {
   const out = { text, svgs: [] }
   const re = /<svg[\s\S]*?<\/svg>/gi
   out.text = String(text).replace(re, (m) => {
     // 安全校验：拒绝 script、事件属性、外部引用
-    if (/<script|on\w+\s*=|xlink:href\s*=\s*["']?(?!#)|href\s*=\s*["']?http/i.test(m)) {
+    if (/<script|on\w+\s*=|xlink:href\s*=\s*["']?(?!#)|href\s*=\s*["']?(?:http|javascript|data)/i.test(m)) {
       return '[不安全的图形已屏蔽]'
     }
     m = m.replace(/\s(on\w+|script)\s*=/gi, ' data-blocked=')
@@ -101,7 +104,9 @@ export function renderRich(text) {
     // 夹在句中的图（高项案例答案里的行内数学符号）→ 行内渲染，
     // 否则句子被断成两截，语义直接读不通（见 inlineimg.js）。
     const cls = imgCtx.inline[Number(i)] ? ' class="inline-img"' : ''
-    return `<img${cls} src="${src}" alt="" decoding="async" />`
+    // **src 必须属性级转义**：题面来自上游题库，这里最终进 v-html，
+    // 不转义就是一个存储型 XSS 的入口（引号闭合属性 → onerror 生效）。
+    return `<img${cls} src="${escapeAttr(src)}" alt="" decoding="async" />`
   })
   // 表格包一层可横向滚动的容器：资料分析的材料是一整张宽统计表，
   // 直接放会把「材料左 / 题目右」双栏撑破，表格溢出到题目列上。

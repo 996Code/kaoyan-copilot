@@ -199,9 +199,10 @@ def grade(q, your: Any) -> GradeResult:
             )
         if mode == "proportional":
             # 按比例得分：得分 = 选中的正确项数 ÷ 正确项总数
+            # （不四舍五入比例 —— 最终分数由 scores.round_score 取整）
             ratio = len(ya_set) / len(ca_set)
             return GradeResult(
-                False, round(ratio, 4), ca, ya,
+                False, ratio, ca, ya,
                 f"少选（漏选 {missed}），按比例得分",
                 partial=True,
             )

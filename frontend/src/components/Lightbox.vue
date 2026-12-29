@@ -229,6 +229,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onClick, true))
 .lightbox-stage.actual { align-items: flex-start; justify-content: flex-start; }
 .lightbox-stage :deep(svg) { max-width: 100%; height: auto; }
 .lightbox-stage :deep(img) { max-width: none; max-height: none; }
+/* 「原始像素」模式：SVG 不能被 max-width:100% 再夹回容器宽度
+   （否则切到原始像素后 SVG 大小完全不变，而提示条却写着「原始像素」） */
+.lightbox-stage.actual :deep(svg) { max-width: none; }
 .lightbox-tip {
   position: absolute; bottom: calc(20px + env(safe-area-inset-bottom)); left: 0; right: 0;
   text-align: center; color: rgba(255,255,255,.75); font-size: 12px; pointer-events: none;

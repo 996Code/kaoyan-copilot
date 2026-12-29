@@ -91,8 +91,13 @@ async function load() {
     allPapers.value = map
     // 上次选的科目属于别的域（memory.js 已按域隔离，这里只做兜底校验）
     const remembered = recall('papers_subject', '')
-    if (!subject.value || !map[subject.value]) {
-      subject.value = props.subject || (subs.some((x) => x.code === remembered) ? remembered : '') || subs[0]?.code || ''
+    // **路由带的 subject 也要过域校验**：切域后 props.subject 仍是上一个域的科目码
+    // （首页「整卷模考」/报告页「返回试卷列表」都会带它）→ 不校验的话
+    // subject 指向一个当前域没有的科目 → paper 为 null → 整页空白。
+    const propsOk = props.subject && map[props.subject]?.length
+    const rememberedOk = remembered && subs.some((x) => x.code === remembered)
+    if (!subject.value || !map[subject.value]?.length) {
+      subject.value = (propsOk ? props.subject : '') || (rememberedOk ? remembered : '') || subs[0]?.code || ''
     }
     if (!year.value || !years.value.includes(year.value)) {
       year.value = years.value[0] // 最新一年
@@ -104,13 +109,29 @@ async function load() {
   }
 }
 
+/** 选科目：切科目 → 年份跟着回到该科目最新年 + 记住选择。 */
 function pick(c) {
+  if (!c) return
   subject.value = c
   remember('papers_subject', c)
-  year.value = (allPapers.value[c][0] || {}).year ?? null
+  const list = allPapers.value[c] || []
+  // 该科目一卷都没有 → 年份清空（否则会留着旧科目的年份，列表区报「该年暂无收录」）
+  year.value = (list[0] || {}).year ?? null
 }
+/**
+ * 下拉切科目。
+ *
+ * **不能早退 `c === subject.value`**：模板同时写了 `v-model:value` 与
+ * `@update:value`，Vue 把两个处理器合并成数组且 **v-model 的赋值在前**
+ * （编译产物：`onUpdate:value: [$event => subject = $event, onSubjectChange]`），
+ * 所以到这里时 subject.value 已经是新值 → 早退 → pick() 永不执行 →
+ * 年份停在旧科目的年份 → 列表整片空白。
+ * 所以这里直接以「科目是否真的变了」为准，并且不依赖执行顺序。
+ */
 function onSubjectChange(c) {
-  if (!c || c === subject.value) return
+  if (!c) return
+  // v-model 已先把 subject 改成新值 → 不能用 `c === subject.value` 判断「有没有变」
+  if (c === subject.value && year.value && years.value.includes(year.value)) return
   pick(c)
 }
 
@@ -118,8 +139,7 @@ function onSubjectChange(c) {
 watch(() => props.subject, (c) => {
   if (!c || c === subject.value) return
   if (!allPapers.value[c]?.length) return
-  subject.value = c
-  year.value = (allPapers.value[c][0] || {}).year ?? null
+  pick(c)
 })
 
 onMounted(async () => {
@@ -140,7 +160,6 @@ watchTrack(() => {
   blockTab.value = ''
   load()
 })
-
 const yearOptions = computed(() => years.value.map((y) => ({ label: `${y} 年`, value: y })))
 
 /** 试卷性质徽标：真题 / 模拟卷 / 押题卷 / 练习卷。

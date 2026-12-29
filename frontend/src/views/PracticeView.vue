@@ -438,8 +438,11 @@ watchTrack(() => {
     </div>
 
     <n-card class="filters-card" :bordered="false" style="border-radius:14px; margin-bottom:16px">
-      <!-- 专项包：仅考研域有题型包；其他域用下方「科目 / 模块」筛选 -->
-      <div v-if="PACKS.length > 1" class="packs">
+      <!-- 专项包：仅考研域有题型包；其他域用下方「科目 / 模块」筛选。
+           **「收藏题」这一项任何域都要露出来**：其他域 PACKS 只有它一个，
+           条件写成 PACKS.length > 1 会把整条包条隐藏 → 软考/会计/公考域
+           就没有任何收藏题入口了（与注释意图相反）。 -->
+      <div v-if="PACKS.length" class="packs">
         <span class="packs-label muted">专项包：</span>
         <n-button v-for="pk in PACKS" :key="pk.label" size="small"
           :disabled="loading || submitting || (!subjects.length && !pk.favorite) || (pk.favorite && !favSet.size)"

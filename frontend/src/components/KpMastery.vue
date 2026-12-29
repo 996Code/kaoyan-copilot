@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { NButton, NInput, NSelect, NSpin, NModal } from 'naive-ui'
 import { api } from '../api'
 import { renderRich } from '../markdown'
@@ -80,6 +80,8 @@ const moduleOptions = computed(() => {
   return opts
 })
 const manyModules = computed(() => modules.value.length > 6)
+/** 请求版本号：旧响应后到时丢弃（切科目/模块很快时会出现） */
+let loadVersion = 0
 
 async function load(reset = true) {
   if (!subject.value) return
@@ -90,6 +92,8 @@ async function load(reset = true) {
     loadingMore.value = true
   }
   loadError.value = ''
+  // 请求版本号：快速切科目/模块时旧响应可能后到 → 覆盖新列表
+  const myVersion = ++loadVersion
   try {
     const qp = new URLSearchParams({
       subject: subject.value,
@@ -100,6 +104,7 @@ async function load(reset = true) {
     if (moduleFilter.value) qp.set('module', moduleFilter.value)
     if (keyword.value.trim()) qp.set('q', keyword.value.trim())
     const data = await api(`/api/kp/stats?${qp}`)
+    if (myVersion !== loadVersion) return // 已有更新的请求 → 丢弃这次响应
     const items = data.items || []
     stats.value = reset ? items : [...stats.value, ...items]
     total.value = data.total ?? items.length
@@ -148,6 +153,10 @@ let searchTimer = null
 watch(keyword, () => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => load(), 350)
+})
+// 组件卸载：清掉未触发的防抖定时器（否则离开页面后还会打一次请求并写已卸载组件的 ref）
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
 })
 onMounted(init)
 // 切换考试体系 → 考点科目与统计重载

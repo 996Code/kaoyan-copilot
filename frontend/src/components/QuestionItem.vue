@@ -68,12 +68,35 @@ function pick(key) {
   emit('update:modelValue', props.retapSubmit ? key : (props.modelValue === key ? null : key))
 }
 
+/** 判断题的答案 → 选项键（A/B）。题库答案是「对/错」，后端判分也回传
+ *  「对/错」或 'T'/'F'，都不是选项键 → 直接进 letterSet 会得到空集合，
+ *  结果「正确项不高亮、答对被标红」。这里统一映射回选项键。
+ *  **优先按选项文本反查**（万一某题的选项是 A=错误 / B=对，也能对上）。 */
+function judgeKey(v) {
+  if (v == null) return ''
+  const s = String(v).trim().toUpperCase()
+  if (!s) return ''
+  const opts = props.q?.options || []
+  for (const o of opts) {
+    const key = (o.key || '').trim().toUpperCase()
+    const text = String(o.text || '').trim().toUpperCase()
+    if (key && text && text === s) return key
+  }
+  if (s === '对' || s === '正确' || s === '√' || s === 'T' || s === 'TRUE' || s === 'Y') return 'A'
+  if (s === '错' || s === '错误' || s === '×' || s === 'F' || s === 'FALSE' || s === 'N') return 'B'
+  return s
+}
+
 /** 复习态：把作答/答案归一化成字母集合，便于高亮。
  *  字母表放宽到 A–H：英语二新题型（Part B）选项是 A–G。
  *  判断题的答案由后端回传**选项键**（A=对 / B=错），与选项 key 一致可直接高亮。 */
 function letterSet(v) {
   if (v == null) return []
   if (Array.isArray(v)) return v.map((x) => String(x).toUpperCase())
+  if (qtype.value === 'judge') {
+    const k = judgeKey(v)
+    return k ? [k] : []
+  }
   const s = String(v).replace(/[^A-H]/gi, '').toUpperCase()
   return s ? s.split('') : []
 }
