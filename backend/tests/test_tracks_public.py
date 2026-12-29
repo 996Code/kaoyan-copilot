@@ -25,3 +25,34 @@ def test_tracks_one_public(client):
     res = client.get("/api/tracks/kaoyan")
     assert res.status_code == 200
     assert res.json()["key"] == "kaoyan"
+
+
+def test_kaoyan_hero_follows_exam_date():
+    """「距 20xx 考研初试」的年份 = 考试年份 + 1（初试 12 月、录取下一年）；已过/未配置不报过期年份。"""
+    from datetime import date
+
+    from app.core.tracks import kaoyan_hero
+
+    today = date(2026, 12, 29)
+    assert kaoyan_hero("2027-12-18", today) == "距 2028 考研初试"
+    # 考试当天仍算本届
+    assert kaoyan_hero("2026-12-29", today) == "距 2027 考研初试"
+    assert kaoyan_hero("2026-12-19", today) == "考研备考"
+    assert kaoyan_hero(None, today) == "考研备考"
+    assert kaoyan_hero("bad", today) == "考研备考"
+
+
+def test_tracks_hero_matches_exam_date(client):
+    """接口下发的 hero 与 exam_date 同源：后台把考研日期设到 2027-12-18 → 「距 2028 考研初试」。"""
+    admin = client.post("/api/auth/login", json={"username": "admin", "password": "kaoyan2026"}).json()
+    headers = {"Authorization": f"Bearer {admin['token']}"}
+    client.put("/api/admin/exam-dates", headers=headers, json={"track": "kaoyan", "exam_date": "2099-12-18"})
+    try:
+        kaoyan = next(t for t in client.get("/api/tracks").json()["tracks"] if t["key"] == "kaoyan")
+        assert kaoyan["exam_date"] == "2099-12-18"
+        assert kaoyan["hero"] == "距 2100 考研初试"
+    finally:
+        client.put("/api/admin/exam-dates", headers=headers, json={"track": "kaoyan", "exam_date": ""})
+    # 其余域的 hero 仍是配置里的文案
+    gaoxiang = next(t for t in client.get("/api/tracks").json()["tracks"] if t["key"] == "gaoxiang")
+    assert gaoxiang["hero"] == "软考备考"

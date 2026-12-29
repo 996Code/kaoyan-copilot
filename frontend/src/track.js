@@ -40,7 +40,9 @@ export const CATEGORIES = [
 export const TRACKS = {
   kaoyan: {
     name: '考研冲刺', short: '考研', desc: '199 管综 + 英语二', category: 'postgrad',
-    hero: '距 2027 考研初试',
+    // 首页主标题：离线兜底用中性文案；在线时 /api/tracks 会按**生效考试日**下发
+    // 「距 20xx 考研初试」（后端 kaoyan_hero 推年份，考试日一改年份跟着改）
+    hero: '考研备考',
     // 考试日期：**兜底值**，服务端 /api/tracks 会用后台配置覆盖
     exam_date: '2026-12-19',
     subjects: [
@@ -293,7 +295,8 @@ export function paperShortTitle(paper) {
  * 与当前考试体系完全对不上。
  *
  * 现在标题跟着**当前考试域**走（见 app/brand.js）：
- *   考研 → 考研助手 · 40 天冲刺（保留原品牌与倒计时含义）
+ *   考研 → 考研助手 · 冲刺（天数是倒计时的事，由首页/登录页按考试日算，
+ *          标签页不再写死「40 天」——考试日一改这个数就是假的）
  *   软考 → 备考助手 · 软考高级资格
  *   …
  */
@@ -301,7 +304,7 @@ export const APP_NAME = '备考助手'
 
 /** 域 → 标题构成（[站点名, 后缀]） */
 const BRAND = {
-  kaoyan: ['考研助手', '40 天冲刺'],
+  kaoyan: ['考研助手', '冲刺'],
   gaoxiang: [APP_NAME, '软考高级资格'],
   chuji: [APP_NAME, '会计职称'],
   gongkao: [APP_NAME, '公务员考试'],

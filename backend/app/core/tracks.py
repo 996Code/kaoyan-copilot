@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 
 # ---------------------------------------------------------------- 功能开关语义
@@ -75,13 +75,20 @@ class TrackCfg:
                 return s
         return None
 
+    def hero_text(self) -> str:
+        """首页主标题。考研域的「距 20xx 考研初试」必须跟考试日走（见 kaoyan_hero），
+        其余域用配置里声明的文案。"""
+        if self.key == DEFAULT_TRACK:
+            return kaoyan_hero(exam_date_for(self.key))
+        return self.hero or f"{self.name}备考"
+
     def to_dict(self) -> dict:
         return {
             "key": self.key,
             "name": self.name,
             "short": self.short,
             "desc": self.desc,
-            "hero": self.hero or f"{self.name}备考",
+            "hero": self.hero_text(),
             "ranking_based": self.ranking_based,
             "category": self.category,
             "features": {k: self.has(k) for k in FEATURES},
@@ -105,7 +112,8 @@ class TrackCfg:
 
 
 # ------------------------------------------------------------------ 域定义
-# 考研：199 管综 + 英语二。2026-12-19 初试。
+# 考研：199 管综 + 英语二。内置默认考试日 2026-12-19（2027 考研初试），
+# 后台「系统管理 → 考试日期」可覆盖；首页主标题的年份由 kaoyan_hero 按生效日期推出来。
 KAOYAN = TrackCfg(
     key="kaoyan",
     name="考研冲刺",
@@ -113,7 +121,6 @@ KAOYAN = TrackCfg(
     desc="199 管综 + 英语二",
     ranking_based=False,
     category="postgrad",
-    hero="距 2027 考研初试",
     subjects=(
         SubjectCfg("gz199", "199 管理类联考综合能力", "管综", 120, 200, "2026-12-19"),
         SubjectCfg("en2", "考研英语（二）", "英二", 55, 100, "2026-12-19"),
@@ -302,6 +309,21 @@ def exam_date_for(track: str | None) -> str | None:
 
         return settings.exam_date or None
     return None
+
+
+def kaoyan_hero(exam_iso: str | None, today: date | None = None) -> str:
+    """考研域首页主标题「距 20xx 考研初试」的年份必须跟考试日走：
+    初试在 12 月、录取在下一年 → 年份 = 考试年份 + 1。之前写死「2027」，
+    管理员把日期改到下一季（2027-12）就立刻对不上；日期已过 / 未配置时
+    也不再报一个过期的年份，回落「考研备考」。考试当天仍算本届。"""
+    today = today or datetime.now().astimezone().date()
+    try:
+        d = date.fromisoformat(exam_iso or "")
+    except ValueError:
+        return "考研备考"
+    if d < today:
+        return "考研备考"
+    return f"距 {d.year + 1} 考研初试"
 
 
 def _exam_date_override(track_key: str) -> str | None:

@@ -24,7 +24,7 @@ const currentTrack = computed(() => TRACKS[track.value] || null)
 const currentCat = computed(() =>
   CATEGORIES.find((c) => c.key === currentTrack.value?.category) || null
 )
-/* 考研域有大数字倒计时（40 天冲刺）；其余考试体系没有「冲刺天数」这回事 */
+/* 考研域有大数字倒计时（天数按生效考试日算）；其余考试体系没有「冲刺天数」这回事 */
 const isKaoyan = computed(() => track.value === 'kaoyan')
 /* 倒计时读服务端配置的考试日期（与 App.vue 同一口径，不写死日期） */
 const daysLeft = computed(() => {
@@ -101,7 +101,7 @@ async function submit() {
   <div class="login-wrap">
     <div class="login-left">
       <div class="slogan">
-        <!-- 大数字跟着所选考试体系走：考研域是「40 天冲刺」，其余域显示体系名 -->
+        <!-- 大数字跟着所选考试体系走：考研域是距考试天数，其余域显示体系名 -->
         <div class="big-num" v-if="heroNum > 0">{{ heroNum }}<span>天</span></div>
         <div class="big-num brand-num" v-else>{{ heroNum === 0 ? '今天考试' : (currentTrack?.short || '备考') }}</div>
         <h1>过线，就够了</h1>

@@ -13,7 +13,7 @@ globalThis.localStorage = {
   removeItem: (k) => store.delete(k),
 }
 
-const { currentTrack, getTrack, setTrack, syncTrack, trackCfg, has, paperShortTitle } =
+const { currentTrack, getTrack, setTrack, syncTrack, trackCfg, has, paperShortTitle, brandTitle } =
   await import('./track.js')
 const { remember, recall } = await import('./memory.js')
 
@@ -103,4 +103,11 @@ test('paperShortTitle labels real papers as 真题 and mock papers by name', () 
   )
   // AI 卷
   assert.equal(paperShortTitle({ name: 'whatever', year: 2026, subject_code: 'gz199', source: 'ai' }), 'AI 模拟卷')
+})
+
+test('brandTitle：考研标签页不再写死「40 天冲刺」（天数由倒计时按考试日算，标签页不报假数）', () => {
+  assert.equal(brandTitle('kaoyan'), '考研助手 · 冲刺')
+  assert.equal(brandTitle('gaoxiang'), '备考助手 · 软考高级资格')
+  assert.equal(brandTitle('chuji'), '备考助手 · 会计职称')
+  assert.equal(brandTitle('gongkao'), '备考助手 · 公务员考试')
 })
